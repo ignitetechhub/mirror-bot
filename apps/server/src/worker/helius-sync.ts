@@ -4,7 +4,7 @@ let last = "";
 
 export async function syncHeliusAddresses() {
   const traders = await db.trader.findMany({
-    where: { active: true, follows: { some: { active: true } } },
+    where: { active: true, Follow: { some: { active: true } } },
     select: { address: true },
   });
   const addrs = traders.map((t) => t.address).sort();

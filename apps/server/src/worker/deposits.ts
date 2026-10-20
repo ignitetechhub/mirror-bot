@@ -26,7 +26,7 @@ const fmtAsset = (asset: Asset, raw: bigint) =>
  * `lastKnown*` without crediting again.
  */
 export async function checkDeposits() {
-  const wallets = await db.wallet.findMany({ include: { user: true } }); // fine for hundreds; page for more
+  const wallets = await db.wallet.findMany({ include: { User: true } }); // fine for hundreds; page for more
   for (const w of wallets) {
     const tg = w.user.telegramId;
     const credits: Credit[] = [];

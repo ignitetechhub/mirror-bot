@@ -324,7 +324,7 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
     return res.status(400).json({ error: "id and action (paid|reject) required" });
   }
 
-  const w = await db.withdrawal.findUnique({ where: { id: body.id }, include: { user: true } });
+  const w = await db.withdrawal.findUnique({ where: { id: body.id }, include: { User: true } });
   if (!w) return res.status(404).json({ error: "not found" });
   if (w.status !== "PENDING") return res.status(409).json({ error: `already ${w.status}` });
 
