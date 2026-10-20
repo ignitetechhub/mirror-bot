@@ -22,25 +22,34 @@ services:
         value: "22.14.0"
       # Required — fill these in Render Dashboard → Environment.
       - key: DATABASE_URL
+        value: ""
         sync: true
       - key: DIRECT_URL
+        value: ""
         sync: true
       - key: TELEGRAM_BOT_TOKEN
+        value: ""
         sync: true
       - key: TELEGRAM_WEBHOOK_SECRET
+        value: ""
         sync: true
       - key: WALLET_KEK_BASE64
+        value: ""
         sync: true
       # Public URL of THIS service (Telegram + Helius webhooks point here), and the
       # Vercel web origin allowed to call it from the browser (mini app).
       - key: PUBLIC_BASE_URL
+        value: ""
         sync: true
       - key: CORS_ORIGIN
+        value: ""
         sync: true
       # Admin API basic auth (must match the web app's ADMIN_USER / ADMIN_PASSWORD).
       - key: ADMIN_USER
+        value: ""
         sync: true
       - key: ADMIN_PASSWORD
+        value: ""
         sync: true
       # Recommended — admin deposit/error alerts, chain + swap providers.
       - key: TELEGRAM_ADMIN_CHAT_ID
@@ -48,17 +57,23 @@ services:
         sync: true
       # Helius
       - key: HELIUS_RPC_URL
+        value: ""
         sync: true
       - key: HELIUS_API_KEY
+        value: ""
         sync: true
       - key: HELIUS_WEBHOOK_ID
+        value: ""
         sync: true
       - key: HELIUS_WEBHOOK_SECRET
+        value: ""
         sync: true
       - key: JUPITER_API_KEY
+        value: ""
         sync: true
       # EVM
       - key: EVM_RPC_URL
+        value: ""
         sync: true
       - key: EVM_USDT_NETWORK
         value: "BNB Smart Chain (BEP-20)"
@@ -74,12 +89,16 @@ services:
         value: "BNB"
       # Pooled custody / safety defaults.
       - key: OPERATOR_SOL_ADDRESS
+        value: ""
         sync: true
       - key: OPERATOR_EVM_ADDRESS
+        value: ""
         sync: true
       - key: OPERATOR2_SOL_ADDRESS
+        value: ""
         sync: true
       - key: OPERATOR2_EVM_ADDRESS
+        value: ""
         sync: true
       - key: OPERATOR2_SHARE
         sync: true
