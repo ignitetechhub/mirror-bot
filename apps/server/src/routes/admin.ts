@@ -64,7 +64,7 @@ adminRouter.get("/admin/dashboard", async (_req, res) => {
         where: { status: "PENDING" },
         orderBy: { createdAt: "asc" },
         take: 100,
-        include: { user: { select: { telegramId: true } } },
+        include: { User: { select: { telegramId: true } } },
       }),
     ]);
 
@@ -116,15 +116,15 @@ adminRouter.get("/admin/users", async (_req, res) => {
         balanceUsdt: true,
         balanceBnb: true,
         createdAt: true,
-        wallet: { select: { address: true, evmAddress: true } },
-        follows: {
+        Wallet: { select: { address: true, evmAddress: true } },
+        Follow: {
           orderBy: { createdAt: "desc" },
           select: {
             id: true,
             active: true,
             paper: true,
             startedAt: true,
-            trader: { select: { address: true } },
+            Trader: { select: { address: true } },
           },
         },
       },
@@ -141,8 +141,8 @@ adminRouter.get("/admin/users", async (_req, res) => {
   res.json({
     count: users.length,
     users: users.map((u) => {
-      const active = u.follows.filter((f) => f.active);
-      const pending = u.follows.find((f) => f.startedAt === null);
+      const active = (u.follows || []).filter((f) => f.active);
+      const pending = (u.follows || []).find((f) => f.startedAt === null);
       return {
         telegramId: u.telegramId.toString(),
         username: u.username,
@@ -158,7 +158,7 @@ adminRouter.get("/admin/users", async (_req, res) => {
           BNB: fmtEvmNative(u.balanceBnb),
         },
         follows: {
-          total: u.follows.length,
+          total: (u.follows || []).length,
           active: active.length,
           paper: active.filter((f) => f.paper).length,
           live: active.filter((f) => !f.paper).length,
@@ -409,7 +409,7 @@ adminRouter.post("/admin/message", async (req, res) => {
   if (body.withdrawalId) {
     const w = await db.withdrawal.findUnique({
       where: { id: body.withdrawalId },
-      include: { user: { select: { id: true, telegramId: true } } },
+      include: { User: { select: { id: true, telegramId: true } } },
     });
     if (!w) return res.status(404).json({ error: "withdrawal not found" });
     user = w.user;
@@ -447,7 +447,7 @@ adminRouter.get("/admin/copytrades", async (_req, res) => {
     take: 200,
     include: {
       user: { select: { telegramId: true, username: true } },
-      trader: { select: { address: true } },
+      Trader: { select: { address: true } },
     },
   });
 
@@ -478,7 +478,7 @@ adminRouter.post("/admin/copytrades/start", async (req, res) => {
     where: { id: body.followId },
     include: {
       user: { select: { id: true, telegramId: true } },
-      trader: { select: { address: true } },
+      Trader: { select: { address: true } },
     },
   });
   if (!f) return res.status(404).json({ error: "follow not found" });
