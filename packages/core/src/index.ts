@@ -6,6 +6,7 @@ export * from "./solana";
 export * from "./evm";
 export * from "./jupiter";
 export * from "./helius";
+export * from "./pool";
 export * from "./copy-engine";
 export * from "./safety";
 export * from "./notify";
