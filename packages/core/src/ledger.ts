@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { randomHex } from "./utils";
 
 export type LedgerAsset = "SOL" | "USDT" | "BNB";
 
@@ -52,6 +53,7 @@ export async function applyLedger(opts: {
 
   await db.ledgerEntry.create({
     data: {
+      id: randomHex(16),
       userId: opts.userId,
       asset: opts.asset,
       deltaRaw: opts.deltaRaw,
