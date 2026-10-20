@@ -36,6 +36,7 @@ export async function ensureWallet(userId: string): Promise<Wallet> {
   try {
     return await db.wallet.create({
       data: {
+        id: crypto.randomUUID(),
         userId,
         address: sol.address,
         encrypted: encryptSecret(sol.secretKey) as unknown as object,
