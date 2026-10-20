@@ -44,6 +44,7 @@ services:
         sync: true
       # Recommended — admin deposit/error alerts, chain + swap providers.
       - key: TELEGRAM_ADMIN_CHAT_ID
+        value: ""
         sync: true
       # Helius
       - key: HELIUS_RPC_URL
