@@ -71,6 +71,12 @@ export async function registerWebhook(): Promise<string | null> {
     console.warn(
       `[bot] PUBLIC_BASE_URL is local (${base}) — Telegram can't reach it, skipping webhook registration`,
     );
+    // Clear any existing webhook before starting polling
+    try {
+      await bot.api.setWebhook(false);
+    } catch {
+      // ignore — webhook may already be removed
+    }
     startPolling();
     return null;
   }
@@ -129,6 +135,12 @@ export async function ensureWebhook(): Promise<void> {
       console.warn(
         "[bot] PUBLIC_BASE_URL is local — starting bot via long polling",
       );
+    }
+    // Clear any existing webhook before starting polling
+    try {
+      await bot.api.setWebhook(false);
+    } catch {
+      // ignore — webhook may already be removed
     }
     startPolling();
     return;
