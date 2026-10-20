@@ -31,7 +31,7 @@ export async function refundBuy(orderId: string, userId: string) {
     await applyLedger({
       userId,
       asset: "SOL",
-      deltaRaw: -debit.deltaRaw, // deltaRaw is negative; refund the magnitude
+      deltaRaw: -(debit.deltaRaw as bigint), // deltaRaw is negative; refund the magnitude
       reason: "copy_buy_refund",
       refId: orderId,
     });

@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import { connectDB, ensureIndexes } from "@copytrade/core";
 import { startLoops } from "./worker/loops";
 import { initBot, ensureWebhook } from "./bot";
 import { telegramWebhook } from "./routes/telegram";
@@ -39,17 +40,34 @@ app.use(miniRouter);
 app.use(adminRouter);
 
 const port = Number(process.env.PORT ?? 3001);
+
+// Fail fast on a bad MONGODB_URI instead of serving 500s from every route.
+connectDB()
+  .then(() => ensureIndexes())
+  .then(() => console.log("database ready"))
+  .catch((e) => {
+    console.error("[db] connection failed", e);
+    process.exit(1);
+  });
+
 app.listen(port, () => console.log(`server listening on :${port}`));
 
 // Register the Telegram webhook on boot (idempotent) so we don't depend on a
 // manual `set-webhook` run after each deploy. Failures are logged, not fatal.
-initBot().catch((e) => console.error("[bot] init failed", e));
+// TELEGRAM_BOT_DISABLED=1 skips bot startup entirely — useful locally when the
+// deployed server owns the same bot token (Telegram allows one mode per token).
+const botDisabled = process.env.TELEGRAM_BOT_DISABLED === "1";
+if (botDisabled) {
+  console.warn("[bot] TELEGRAM_BOT_DISABLED=1 — bot startup skipped");
+} else {
+  initBot().catch((e) => console.error("[bot] init failed", e));
+}
 
 // Watchdog: re-assert the webhook if Telegram's copy is missing or stale. A
 // lost registration once silenced the bot until a redeploy; this self-heals
 // within one interval. Set WEBHOOK_WATCH_MS=0 to disable.
 const webhookWatchMs = Number(process.env.WEBHOOK_WATCH_MS ?? 5 * 60 * 1000);
-if (webhookWatchMs > 0) {
+if (!botDisabled && webhookWatchMs > 0) {
   setInterval(() => {
     ensureWebhook().catch((e) => console.error("[bot] webhook watch failed", e));
   }, webhookWatchMs);

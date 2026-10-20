@@ -1,17 +1,15 @@
-import { db, notifyAdmin } from "@copytrade/core";
+import { db, claimPending, notifyAdmin } from "@copytrade/core";
 import { processCopyOrder, refundBuy } from "./copy-orders";
 import { checkDeposits } from "./deposits";
 import { syncHeliusAddresses } from "./helius-sync";
 
+/**
+ * Claim up to `limit` PENDING rows by atomically flipping them to PROCESSING
+ * (oldest first). MongoDB equivalent of the old `FOR UPDATE SKIP LOCKED` —
+ * each findOneAndUpdate is atomic, so concurrent workers never double-claim.
+ */
 async function claim(table: "CopyOrder" | "Withdrawal", limit: number): Promise<string[]> {
-  // Table name is a fixed union type, never user input, so this interpolation is safe.
-  const rows = await db.$queryRawUnsafe<{ id: string }[]>(`
-    UPDATE "${table}" SET status = 'PROCESSING'
-    WHERE id IN (
-      SELECT id FROM "${table}" WHERE status = 'PENDING'
-      ORDER BY "createdAt" LIMIT ${limit} FOR UPDATE SKIP LOCKED
-    ) RETURNING id`);
-  return rows.map((r) => r.id);
+  return claimPending(table, limit);
 }
 
 async function tick() {
@@ -31,6 +29,7 @@ async function recoverStuck() {
   const cutoff = new Date(Date.now() - 5 * 60 * 1000);
   const stuck = await db.copyOrder.findMany({
     where: { status: "PROCESSING", txSignature: null, createdAt: { lt: cutoff } },
+    include: { follow: { select: { userId: true } } },
   });
   // A live buy reserves cash before it ever reaches the chain; if it crashed in
   // that window nothing was broadcast, so give the reserved SOL back.

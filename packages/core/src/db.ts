@@ -1,24 +1,9 @@
-import { PrismaClient } from "@prisma/client";
-
-const g = globalThis as unknown as { prisma?: PrismaClient };
-
-export const db = g.prisma ?? new PrismaClient();
-
-if (process.env.NODE_ENV !== "production") g.prisma = db;
-
-// Re-exported so consumer apps resolve Prisma through a single generated client.
-export { Prisma } from "@prisma/client";
-export type {
-  User,
-  Wallet,
-  Trader,
-  Follow,
-  LeaderSwap,
-  CopyOrder,
-  PaperPosition,
-  LivePosition,
-  Withdrawal,
-  LedgerEntry,
-  Setting,
-  AuditLog,
-} from "@prisma/client";
+/**
+ * Data layer entry point. Backed by MongoDB via the Prisma-compatible shim
+ * in ./mongo/shim — the `db` object exposes the same query API the app was
+ * written against, so call sites did not need to change.
+ */
+export { db, connectDB, disconnectDB, claimPending, ensureIndexes, Prisma } from "./mongo/shim";
+// Low-level models, for one-off scripts (PG→Mongo migration) that need raw
+// upserts without going through the Prisma-compatible delegates.
+export { MONGOOSE_MODELS, type ModelKey } from "./mongo/models";

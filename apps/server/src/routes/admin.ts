@@ -141,8 +141,8 @@ adminRouter.get("/admin/users", async (_req, res) => {
   res.json({
     count: users.length,
     users: users.map((u) => {
-      const active = (u.follows || []).filter((f) => f.active);
-      const pending = (u.follows || []).find((f) => f.startedAt === null);
+      const active = (u.follows || []).filter((f: any) => f.active);
+      const pending = (u.follows || []).find((f: any) => f.startedAt === null);
       return {
         telegramId: u.telegramId.toString(),
         username: u.username,
@@ -160,8 +160,8 @@ adminRouter.get("/admin/users", async (_req, res) => {
         follows: {
           total: (u.follows || []).length,
           active: active.length,
-          paper: active.filter((f) => f.paper).length,
-          live: active.filter((f) => !f.paper).length,
+          paper: active.filter((f: any) => f.paper).length,
+          live: active.filter((f: any) => !f.paper).length,
         },
         copytrade: pending ? { id: pending.id, address: pending.trader.address } : null,
         wallet: u.wallet ? { address: u.wallet.address, evmAddress: u.wallet.evmAddress } : null,
@@ -413,6 +413,7 @@ adminRouter.post("/admin/message", async (req, res) => {
     });
     if (!w) return res.status(404).json({ error: "withdrawal not found" });
     user = w.user;
+    if (!user) return res.status(404).json({ error: "user not found" });
     withdrawalContext = `${fmtAmount(w.asset, w.amountRaw)} → ${w.toAddress}`;
   } else {
     user = await db.user.findUnique({

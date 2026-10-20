@@ -11,6 +11,8 @@
     "create-helius-webhook": "dotenv -e ../../.env -- tsx scripts/create-helius-webhook.ts",
     "reconcile": "dotenv -e ../../.env -- tsx scripts/reconcile.ts",
     "migrate-kms": "dotenv -e ../../.env -- tsx scripts/migrate-kms.ts",
+    "smoke-db": "dotenv -e ../../.env -- tsx scripts/smoke-db.ts",
+    "migrate:pg": "dotenv -e ../../.env -- tsx scripts/migrate-pg-to-mongo.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -26,7 +28,9 @@
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "24",
+    "@types/pg": "^8.23.1",
     "dotenv-cli": "^11.0.0",
+    "pg": "^8.23.1",
     "typescript": "5.9.3"
   }
 }

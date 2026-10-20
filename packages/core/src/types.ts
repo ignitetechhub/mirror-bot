@@ -12,4 +12,9 @@ export type {
   LedgerEntry,
   Setting,
   AuditLog,
-} from "@prisma/client";
+  OrderStatus,
+  Side,
+  UserStatus,
+  WithdrawAsset,
+  WithdrawalStatus,
+} from "./mongo/types";

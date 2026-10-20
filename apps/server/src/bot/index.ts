@@ -26,12 +26,44 @@ function isLocalHostname(url: string): boolean {
   }
 }
 
+/**
+ * Start long polling. Telegram allows only one delivery mode per bot token, so
+ * if another instance (e.g. a deployed server) re-registers its webhook while we
+ * poll, the `getUpdates` call fails with 409. Handle it: clear the webhook and
+ * retry a few times, then log a clear warning instead of crashing the process.
+ */
+let pollingActive = false;
+
 function startPolling(): void {
-  bot.start({
-    polling: {
-      allowedUpdates: ALLOWED_UPDATES,
-    },
-  });
+  if (pollingActive) return;
+  pollingActive = true;
+
+  void (async () => {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await bot.start({ allowed_updates: [...ALLOWED_UPDATES] });
+        return;
+      } catch (e) {
+        const code = (e as { error_code?: number }).error_code;
+        if (code !== 409) {
+          console.error("[bot] long polling failed", e);
+          break;
+        }
+        console.warn(
+          "[bot] 409 Conflict: another instance is using this bot token " +
+            "(webhook still active). Retrying after clearing the webhook…" +
+            " — use a separate dev bot token or stop the deployed server.",
+        );
+        try {
+          await bot.api.deleteWebhook({ drop_pending_updates: false });
+        } catch {
+          /* ignore */
+        }
+        await new Promise((r) => setTimeout(r, 5_000));
+      }
+    }
+    pollingActive = false;
+  })();
 }
 
 let unresolvableWarnedFor: string | null = null;
@@ -73,7 +105,7 @@ export async function registerWebhook(): Promise<string | null> {
     );
     // Clear any existing webhook before starting polling
     try {
-      await bot.api.setWebhook(false);
+      await bot.api.deleteWebhook();
     } catch {
       // ignore — webhook may already be removed
     }
@@ -138,7 +170,7 @@ export async function ensureWebhook(): Promise<void> {
     }
     // Clear any existing webhook before starting polling
     try {
-      await bot.api.setWebhook(false);
+      await bot.api.deleteWebhook();
     } catch {
       // ignore — webhook may already be removed
     }

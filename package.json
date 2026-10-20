@@ -10,10 +10,6 @@
     "start": "pnpm --filter server start:prod",
     "lint": "pnpm --filter web lint",
     "typecheck": "pnpm -r typecheck",
-    "db:generate": "pnpm --filter @copytrade/core db:generate",
-    "db:push": "pnpm --filter @copytrade/core db:push",
-    "db:migrate": "pnpm --filter @copytrade/core db:migrate",
-    "db:deploy": "pnpm --filter @copytrade/core db:deploy",
     "set-webhook": "pnpm --filter server set-webhook",
     "create-helius-webhook": "pnpm --filter server create-helius-webhook"
   },

@@ -24,7 +24,7 @@ miniRouter.post("/mini/follows", async (req, res) => {
 
   res.json({
     wallet: user.wallet?.address ?? null,
-    follows: user.follows.map((f) => ({
+    follows: user.follows.map((f: any) => ({
       id: f.id,
       trader: f.trader.label,
       address: f.trader.address,

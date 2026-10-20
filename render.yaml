@@ -14,17 +14,14 @@ services:
     plan: free
     region: oregon
     rootDir: .
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @copytrade/core db:generate
+    buildCommand: corepack enable && pnpm install --frozen-lockfile
     startCommand: pnpm --filter server start:prod
     healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: "22.14.0"
       # Required — fill these in Render Dashboard → Environment.
-      - key: DATABASE_URL
-        value: ""
-        sync: true
-      - key: DIRECT_URL
+      - key: MONGODB_URI
         value: ""
         sync: true
       - key: TELEGRAM_BOT_TOKEN
@@ -128,14 +125,12 @@ services:
 #     plan: free
 #     region: oregon
 #     rootDir: .
-#     buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @copytrade/core db:generate
-#     schedule: "0 3 * * *"  # 03:00 UTC daily
-#     startCommand: pnpm --filter server reconcile
-#     envVars:
-#       - key: DATABASE_URL
-#         sync: true
-#       - key: DIRECT_URL
-#         sync: true
+# buildCommand: corepack enable && pnpm install --frozen-lockfile
+#   schedule: "0 3 * * *"  # 03:00 UTC daily
+#   startCommand: pnpm --filter server reconcile
+#   envVars:
+#     - key: MONGODB_URI
+#       sync: true
 #       - key: HELIUS_RPC_URL
 #         sync: true
 #       - key: HELIUS_API_KEY
