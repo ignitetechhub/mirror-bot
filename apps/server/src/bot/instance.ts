@@ -30,7 +30,7 @@ bot.use(async (ctx, next) => {
   });
   if (!user) {
     user = await db.user.create({
-      data: { telegramId: BigInt(ctx.from.id), username: ctx.from.username },
+      data: { id: crypto.randomUUID(), telegramId: BigInt(ctx.from.id), username: ctx.from.username },
     });
   }
   // Wallets are created lazily on first Deposit / Copy-address tap (see wallet.ts),
