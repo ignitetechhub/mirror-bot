@@ -8,9 +8,6 @@ CREATE TYPE "Side" AS ENUM ('BUY', 'SELL');
 CREATE TYPE "UserStatus" AS ENUM ('ACTIVE', 'FROZEN');
 
 -- CreateEnum
-CREATE TYPE "PlanType" AS ENUM ('FREE', 'BASIC', 'PRO', 'ENTERPRISE');
-
--- CreateEnum
 CREATE TYPE "WithdrawAsset" AS ENUM ('SOL', 'USDT', 'BNB');
 
 -- CreateEnum
@@ -125,16 +122,18 @@ CREATE TABLE "PaperPosition" (
 );
 
 -- CreateTable
-CREATE TABLE "Plan" (
+CREATE TABLE "User" (
     "id" TEXT NOT NULL,
-    "name" TEXT NOT NULL,
-    "planType" "PlanType" NOT NULL,
-    "price" BIGINT NOT NULL,
-    "features" JSONB,
+    "telegramId" BIGINT NOT NULL,
+    "username" TEXT,
+    "status" "UserStatus" NOT NULL DEFAULT 'ACTIVE',
+    "pinHash" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL,
+    "balanceBnb" BIGINT NOT NULL DEFAULT 0,
+    "balanceSol" BIGINT NOT NULL DEFAULT 0,
+    "balanceUsdt" BIGINT NOT NULL DEFAULT 0,
 
-    CONSTRAINT "Plan_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "User_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -154,60 +153,6 @@ CREATE TABLE "Trader" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "Trader_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
-CREATE TABLE "User" (
-    "id" TEXT NOT NULL,
-    "telegramId" BIGINT NOT NULL,
-    "username" TEXT,
-    "status" "UserStatus" NOT NULL DEFAULT 'ACTIVE',
-    "pinHash" TEXT,
-    "referralCode" TEXT,
-    "referredBy" TEXT,
-    "referralEarnings" BIGINT NOT NULL DEFAULT 0,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "balanceBnb" BIGINT NOT NULL DEFAULT 0,
-    "balanceSol" BIGINT NOT NULL DEFAULT 0,
-    "balanceUsdt" BIGINT NOT NULL DEFAULT 0,
-    "planType" "PlanType" NOT NULL DEFAULT 'FREE',
-    "planEndDate" TIMESTAMP(3),
-
-    CONSTRAINT "User_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
-CREATE TABLE "Wallet" (
-    "id" TEXT NOT NULL,
-    "userId" TEXT NOT NULL,
-    "address" TEXT NOT NULL,
-    "encrypted" JSONB NOT NULL,
-    "lastKnownLamports" BIGINT NOT NULL DEFAULT 0,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "evmAddress" TEXT,
-    "evmEncrypted" JSONB,
-    "lastKnownUsdt" BIGINT NOT NULL DEFAULT 0,
-    "lastKnownEvmNative" BIGINT NOT NULL DEFAULT 0,
-
-    CONSTRAINT "Wallet_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
-CREATE TABLE "Withdrawal" (
-    "id" TEXT NOT NULL,
-    "userId" TEXT NOT NULL,
-    "toAddress" TEXT NOT NULL,
-    "status" "WithdrawalStatus" NOT NULL DEFAULT 'PENDING',
-    "txSignature" TEXT,
-    "error" TEXT,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "amountRaw" BIGINT NOT NULL,
-    "asset" "WithdrawAsset" NOT NULL DEFAULT 'SOL',
-    "approvedAt" TIMESTAMP(3),
-    "approvedBy" TEXT,
-    "note" TEXT,
-
-    CONSTRAINT "Withdrawal_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex
@@ -240,24 +185,6 @@ CREATE UNIQUE INDEX "Trader_address_key" ON "Trader"("address");
 -- CreateIndex
 CREATE UNIQUE INDEX "User_telegramId_key" ON "User"("telegramId");
 
--- CreateIndex
-CREATE UNIQUE INDEX "User_referralCode_key" ON "User"("referralCode");
-
--- CreateIndex
-CREATE UNIQUE INDEX "Wallet_userId_key" ON "Wallet"("userId");
-
--- CreateIndex
-CREATE UNIQUE INDEX "Wallet_address_key" ON "Wallet"("address");
-
--- CreateIndex
-CREATE UNIQUE INDEX "Wallet_evmAddress_key" ON "Wallet"("evmAddress");
-
--- CreateIndex
-CREATE INDEX "Withdrawal_status_createdAt_idx" ON "Withdrawal"("status", "createdAt");
-
--- CreateIndex
-CREATE INDEX "Withdrawal_userId_asset_createdAt_idx" ON "Withdrawal"("userId", "asset", "createdAt");
-
 -- AddForeignKey
 ALTER TABLE "CopyOrder" ADD CONSTRAINT "CopyOrder_followId_fkey" FOREIGN KEY ("followId") REFERENCES "Follow"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
@@ -266,12 +193,6 @@ ALTER TABLE "CopyOrder" ADD CONSTRAINT "CopyOrder_swapId_fkey" FOREIGN KEY ("swa
 
 -- AddForeignKey
 ALTER TABLE "Follow" ADD CONSTRAINT "Follow_traderId_fkey" FOREIGN KEY ("traderId") REFERENCES "Trader"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "Follow" ADD CONSTRAINT "Follow_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "LeaderSwap" ADD CONSTRAINT "LeaderSwap_traderId_fkey" FOREIGN KEY ("traderId") REFERENCES "Trader"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "LedgerEntry" ADD CONSTRAINT "LedgerEntry_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
