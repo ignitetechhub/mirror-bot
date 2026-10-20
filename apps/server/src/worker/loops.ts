@@ -31,7 +31,6 @@ async function recoverStuck() {
   const cutoff = new Date(Date.now() - 5 * 60 * 1000);
   const stuck = await db.copyOrder.findMany({
     where: { status: "PROCESSING", txSignature: null, createdAt: { lt: cutoff } },
-    include: { follow: { select: { userId: true } } },
   });
   // A live buy reserves cash before it ever reaches the chain; if it crashed in
   // that window nothing was broadcast, so give the reserved SOL back.
