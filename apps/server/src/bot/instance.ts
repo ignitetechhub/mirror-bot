@@ -26,12 +26,11 @@ bot.use(async (ctx, next) => {
 
   let user = await db.user.findUnique({
     where: { telegramId: BigInt(ctx.from.id) },
-    include: { wallet: true },
+    include: { Wallet: true },
   });
   if (!user) {
     user = await db.user.create({
       data: { telegramId: BigInt(ctx.from.id), username: ctx.from.username },
-      include: { wallet: true },
     });
   }
   // Wallets are created lazily on first Deposit / Copy-address tap (see wallet.ts),

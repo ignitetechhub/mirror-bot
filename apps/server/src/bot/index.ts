@@ -26,6 +26,14 @@ function isLocalHostname(url: string): boolean {
   }
 }
 
+function startPolling(): void {
+  bot.start({
+    polling: {
+      allowedUpdates: ALLOWED_UPDATES,
+    },
+  });
+}
+
 let unresolvableWarnedFor: string | null = null;
 
 async function isResolvableHostname(url: string): Promise<boolean> {
@@ -63,6 +71,7 @@ export async function registerWebhook(): Promise<string | null> {
     console.warn(
       `[bot] PUBLIC_BASE_URL is local (${base}) — Telegram can't reach it, skipping webhook registration`,
     );
+    startPolling();
     return null;
   }
   if (!(await isResolvableHostname(base))) {
@@ -72,6 +81,7 @@ export async function registerWebhook(): Promise<string | null> {
         `[bot] PUBLIC_BASE_URL host does not resolve (${base}) — skipping webhook registration`,
       );
     }
+    startPolling();
     return null;
   }
   const url = `${base.replace(/\/+$/, "")}/telegram`;
@@ -99,8 +109,8 @@ async function retry(label: string, fn: () => Promise<unknown>, attempts = 4): P
 
 function expectedWebhookUrl(): string | null {
   const base = process.env.PUBLIC_BASE_URL;
-  if (!base || isLocalHostname(base)) return null;
-  return `${base.replace(/\/+$/, "")}/telegram`;
+  if (!process.env.PUBLIC_BASE_URL || isLocalHostname(process.env.PUBLIC_BASE_URL!)) return null;
+  return `${process.env.PUBLIC_BASE_URL!.replace(/\/+$/, "")}/telegram`;
 }
 
 /** Warn at most once — the watchdog interval re-runs this check continuously. */
@@ -116,8 +126,11 @@ export async function ensureWebhook(): Promise<void> {
   if (!expected) {
     if (!missingBaseWarned) {
       missingBaseWarned = true;
-      console.warn("[bot] PUBLIC_BASE_URL missing or local — cannot register webhook");
+      console.warn(
+        "[bot] PUBLIC_BASE_URL is local — starting bot via long polling",
+      );
     }
+    startPolling();
     return;
   }
   try {
