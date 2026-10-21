@@ -62,7 +62,7 @@ export default async function Admin() {
       <ErrorScreen
         title="Backend Not Configured"
         detail="The admin console requires the backend URL and admin authentication credentials to be configured in this environment."
-        hint="Set BACKEND_URL, ADMIN_USER, and ADMIN_PASSWORD in apps/web environment variables."
+        hint="Set BACKEND_URL and API_KEY (or ADMIN_USER and ADMIN_PASSWORD) in apps/web environment variables."
       />
     );
   }

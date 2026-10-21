@@ -22,18 +22,55 @@ import { tradingText, followKeyboard } from "../bot/ui";
 
 export const adminRouter = Router();
 
-const safeEq = (a: string, b: string) =>
-  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const safeEq = (a: string, b: string) => {
+  if (!a || !b || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+};
 
-/** API Key auth for the whole /admin/* surface. */
+/** API Key and Basic auth for the whole /admin/* surface. */
 adminRouter.use("/admin", (req: Request, res: Response, next: NextFunction) => {
-  const apiKey = req.headers.get("x-api-key");
+  const apiKey = req.header("x-api-key");
+  const authHeader = req.header("authorization") ?? "";
   const validKey = process.env.API_KEY;
-  if (apiKey && apiKey === validKey) {
+  const validUser = process.env.ADMIN_USER;
+  const validPass = process.env.ADMIN_PASSWORD;
+
+  // 1. Check x-api-key header
+  if (apiKey && validKey && safeEq(apiKey, validKey)) {
     return next();
   }
+
+  // 2. Check Bearer token
+  if (authHeader.startsWith("Bearer ") && validKey) {
+    const token = authHeader.slice(7).trim();
+    if (safeEq(token, validKey)) {
+      return next();
+    }
+  }
+
+  // 3. Check Basic auth
+  if (authHeader.startsWith("Basic ")) {
+    try {
+      const decoded = Buffer.from(authHeader.slice(6), "base64").toString("utf8");
+      const colonIdx = decoded.indexOf(":");
+      if (colonIdx !== -1) {
+        const u = decoded.slice(0, colonIdx);
+        const p = decoded.slice(colonIdx + 1);
+
+        if (validUser && validPass && safeEq(u, validUser) && safeEq(p, validPass)) {
+          return next();
+        }
+        if (validKey && (safeEq(p, validKey) || safeEq(u, validKey))) {
+          return next();
+        }
+      }
+    } catch {
+      // ignore decode error
+    }
+  }
+
   res.status(401).send("Auth required");
-};
+});
 
 const fmtAmount = (asset: string, raw: bigint) =>
   asset === "USDT" ? `${fmtUsdt(raw)} USDT` : asset === "BNB" ? `${fmtEvmNative(raw)} BNB` : `${fmtSol(raw)} SOL`;
@@ -80,14 +117,17 @@ adminRouter.get("/admin/dashboard", async (_req, res) => {
       balanceSol: fmtSol(poolBalance),
       liabilitySol: fmtSol(liabilitySol),
     },
-    pendingWithdrawals: pendingWithdrawals.map((w) => ({
-      id: w.id,
-      telegramId: w.user.telegramId.toString(),
-      asset: w.asset,
-      amountLabel: fmtAmount(w.asset, w.amountRaw),
-      toAddress: w.toAddress,
-      createdAt: w.createdAt.toISOString(),
-    })),
+    pendingWithdrawals: pendingWithdrawals.map((w) => {
+      const u = w.user ?? w.User;
+      return {
+        id: w.id,
+        telegramId: u?.telegramId ? u.telegramId.toString() : "",
+        asset: w.asset,
+        amountLabel: fmtAmount(w.asset, w.amountRaw),
+        toAddress: w.toAddress,
+        createdAt: w.createdAt.toISOString(),
+      };
+    }),
     recentFailed: recentFailed.map((o) => ({
       id: o.id,
       side: o.side,
@@ -327,6 +367,7 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
   if (w.status !== "PENDING") return res.status(409).json({ error: `already ${w.status}` });
 
   const amount = fmtAmount(w.asset, w.amountRaw);
+  const targetUser = w.user ?? w.User;
 
   if (body.action === "paid") {
     const txSignature = body.txSignature?.trim() || null;
@@ -348,10 +389,12 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
         : txSignature
           ? `\nhttps://solscan.io/tx/${txSignature}`
           : "";
-    await notify(
-      w.user.telegramId,
-      `✅ Withdrawal sent: <b>${amount}</b>\nTo: <code>${w.toAddress}</code>${link}`,
-    );
+    if (targetUser?.telegramId) {
+      await notify(
+        targetUser.telegramId,
+        `✅ Withdrawal sent: <b>${amount}</b>\nTo: <code>${w.toAddress}</code>${link}`,
+      );
+    }
     return res.json({ ok: true, status: "CONFIRMED" });
   }
 
@@ -374,10 +417,12 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
     reason: "withdraw_refund",
     refId: w.id,
   });
-  await notify(
-    w.user.telegramId,
-    `❌ Withdrawal request rejected${body.note ? `: ${body.note}` : ""}.\n<b>${amount}</b> returned to your balance.`,
-  );
+  if (targetUser?.telegramId) {
+    await notify(
+      targetUser.telegramId,
+      `❌ Withdrawal request rejected${body.note ? `: ${body.note}` : ""}.\n<b>${amount}</b> returned to your balance.`,
+    );
+  }
   res.json({ ok: true, status: "FAILED" });
 });
 
@@ -451,14 +496,18 @@ adminRouter.get("/admin/copytrades", async (_req, res) => {
   });
 
   res.json({
-    pending: follows.map((f) => ({
-      id: f.id,
-      telegramId: f.user.telegramId.toString(),
-      username: f.user.username,
-      address: f.trader.address,
-      paper: f.paper,
-      createdAt: f.createdAt.toISOString(),
-    })),
+    pending: follows.map((f) => {
+      const u = f.user ?? f.User;
+      const t = f.trader ?? f.Trader;
+      return {
+        id: f.id,
+        telegramId: u?.telegramId ? u.telegramId.toString() : "",
+        username: u?.username ?? null,
+        address: t?.address ?? "",
+        paper: f.paper,
+        createdAt: f.createdAt.toISOString(),
+      };
+    }),
   });
 });
 
@@ -489,19 +538,25 @@ adminRouter.post("/admin/copytrades/start", async (req, res) => {
   });
   if (updated.count === 0) return res.status(409).json({ error: "already started" });
 
-  const html = tradingText(f.trader.address);
+  const followUser = f.user ?? f.User;
+  const followTrader = f.trader ?? f.Trader;
+  const html = tradingText(followTrader?.address ?? "");
   const keyboard = followKeyboard(f);
   let delivered = false;
-  if (f.statusMessageId !== null) {
-    delivered = await editMessage(f.user.telegramId, f.statusMessageId, html, keyboard);
-  }
-  if (!delivered) {
-    delivered = await notify(f.user.telegramId, html, keyboard);
+  if (followUser?.telegramId) {
+    if (f.statusMessageId !== null) {
+      delivered = await editMessage(followUser.telegramId, f.statusMessageId, html, keyboard);
+    }
+    if (!delivered) {
+      delivered = await notify(followUser.telegramId, html, keyboard);
+    }
   }
 
-  await db.auditLog.create({
-    data: { userId: f.user.id, action: "copytrade_started", meta: { followId: f.id } },
-  });
+  if (followUser?.id) {
+    await db.auditLog.create({
+      data: { userId: followUser.id, action: "copytrade_started", meta: { followId: f.id } },
+    });
+  }
 
   res.json({ ok: true, delivered });
 });

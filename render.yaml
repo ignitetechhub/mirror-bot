@@ -41,11 +41,14 @@ services:
       - key: CORS_ORIGIN
         value: ""
         sync: true
-      # Admin API basic auth (must match the web app's ADMIN_USER / ADMIN_PASSWORD).
+      # Admin API auth (API key or basic auth matching web app).
       - key: ADMIN_USER
         value: ""
         sync: true
       - key: ADMIN_PASSWORD
+        value: ""
+        sync: true
+      - key: API_KEY
         value: ""
         sync: true
       # Recommended — admin deposit/error alerts, chain + swap providers.
