@@ -25,17 +25,15 @@ export const adminRouter = Router();
 const safeEq = (a: string, b: string) =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-/** Basic auth for the whole /admin/* surface. */
+/** API Key auth for the whole /admin/* surface. */
 adminRouter.use("/admin", (req: Request, res: Response, next: NextFunction) => {
-  const header = req.headers.authorization ?? "";
-  if (header.startsWith("Basic ")) {
-    const [user, pass] = Buffer.from(header.slice(6), "base64").toString().split(":");
-    if (safeEq(user ?? "", process.env.ADMIN_USER ?? "") && safeEq(pass ?? "", process.env.ADMIN_PASSWORD ?? "")) {
-      return next();
-    }
+  const apiKey = req.headers.get("x-api-key");
+  const validKey = process.env.API_KEY;
+  if (apiKey && apiKey === validKey) {
+    return next();
   }
-  res.set("WWW-Authenticate", 'Basic realm="admin"').status(401).send("Auth required");
-});
+  res.status(401).send("Auth required");
+};
 
 const fmtAmount = (asset: string, raw: bigint) =>
   asset === "USDT" ? `${fmtUsdt(raw)} USDT` : asset === "BNB" ? `${fmtEvmNative(raw)} BNB` : `${fmtSol(raw)} SOL`;
