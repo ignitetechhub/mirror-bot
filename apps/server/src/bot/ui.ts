@@ -60,10 +60,6 @@ export function followKeyboard(f: {
     .row()
     .text(f.paper ? "💵 Enable live trading" : "🛑 Disable live trading", `ct:mode:${f.id}`)
     .row()
-    .text("0.02", `ct:amt:${f.id}:20000000`)
-    .text("0.05", `ct:amt:${f.id}:50000000`)
-    .text("0.1", `ct:amt:${f.id}:100000000`)
-    .row()
     .text("🗑 Unfollow", `ct:del:${f.id}`);
 }
 
@@ -73,6 +69,6 @@ export function followText(f: { trader: { address: string } }) {
 
 /** Shown once the operator confirms a follow is live; edits the in-progress notice in place. */
 export const tradingText = (address: string) =>
-  `✅ <b>Copytrading address <code>${address}</code> is now live and copying trades!</b>`;
+  `✅ <b>Copy trading successful</b>\n\nCopytrading address <code>${address}</code> is now live and copying trades!`;
 
 export const processingText = "⏳ <b>Processing copytrading request...</b>";
