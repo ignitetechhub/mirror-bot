@@ -40,7 +40,7 @@ export function connectDB(uri = process.env.MONGODB_URI): Promise<typeof mongoos
         maxPoolSize: 10,
         // Dedicated database — never fall back to the driver's "test" default,
         // which on shared Atlas clusters can hold unrelated projects' data.
-        dbName: process.env.MONGODB_DB_NAME || "prime-bot",
+        dbName: process.env.MONGODB_DB_NAME || "mirrorbot",
       })
       .then((m) => {
         console.log("✅ MongoDB connected");

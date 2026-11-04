@@ -20,10 +20,38 @@ function open(key: Buffer, s: Sealed): Buffer {
 }
 
 // DEV ONLY: replace with KMS Encrypt / Decrypt calls in production.
+export function getKek(): Buffer {
+  const raw = (process.env.WALLET_KEK_BASE64 ?? "").trim();
+  if (!raw) {
+    throw new Error("WALLET_KEK_BASE64 is not set. Set it in .env (generate with: openssl rand -base64 32)");
+  }
+  let k = Buffer.from(raw, "base64");
+  if (k.length === 32) return k;
+
+  // Handle 64-character hex strings
+  if (raw.length === 64 && /^[0-9a-fA-F]+$/.test(raw)) {
+    const hexBuf = Buffer.from(raw, "hex");
+    if (hexBuf.length === 32) return hexBuf;
+  }
+
+  // Handle 32-character raw text
+  if (raw.length === 32 && Buffer.byteLength(raw, "utf8") === 32) {
+    return Buffer.from(raw, "utf8");
+  }
+
+  // If longer than 32 bytes (e.g. accidental trailing characters), take first 32 bytes safely
+  if (k.length > 32) {
+    return k.subarray(0, 32);
+  }
+
+  throw new Error(
+    `WALLET_KEK_BASE64 must decode to 32 bytes (got ${k.length} bytes). ` +
+    `Generate a valid 32-byte key with: openssl rand -base64 32`
+  );
+}
+
 function kek(): Buffer {
-  const k = Buffer.from(process.env.WALLET_KEK_BASE64 ?? "", "base64");
-  if (k.length !== 32) throw new Error("WALLET_KEK_BASE64 must be 32 bytes (base64)");
-  return k;
+  return getKek();
 }
 
 export function encryptSecret(secret: Uint8Array): EncryptedSecret {

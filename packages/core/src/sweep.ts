@@ -3,6 +3,8 @@ import type { EncryptedSecret } from "./crypto";
 import {
   getSolBalance,
   sendSol,
+  sendSolMulti,
+  type SolTransfer,
   SWEEP_SOL_RESERVE_LAMPORTS,
 } from "./solana";
 import {
@@ -74,16 +76,25 @@ export async function sweepWallet(w: SweepableWallet): Promise<SweepOutcome> {
   if (op1Sol) {
     try {
       const bal = await getSolBalance(w.address);
-      // Two transfers cost two base fees.
-      const reserve = SWEEP_SOL_RESERVE_LAMPORTS * (splitSol ? 2n : 1n);
+      // Single transaction with 1 or 2 instructions costs 1 base fee.
+      // Sweeping cleanly to 0 lamports in one tx prevents Solana's rent-exemption error.
+      const reserve = SWEEP_SOL_RESERVE_LAMPORTS;
       const total = bal - reserve;
       if (total > 0n) {
         const parts = split(total, splitSol ? pct : 0n);
+        const transfers: SolTransfer[] = [];
         if (parts[0] > 0n) {
-          swept.push({ asset: "SOL", amountRaw: parts[0], txSignature: await sendSol(w.encrypted as EncryptedSecret, op1Sol, parts[0]), to: op1Sol });
+          transfers.push({ to: op1Sol, lamports: parts[0] });
         }
         if (parts[1] && parts[1] > 0n && op2Sol) {
-          swept.push({ asset: "SOL", amountRaw: parts[1], txSignature: await sendSol(w.encrypted as EncryptedSecret, op2Sol, parts[1]), to: op2Sol });
+          transfers.push({ to: op2Sol, lamports: parts[1] });
+        }
+
+        if (transfers.length > 0) {
+          const sig = await sendSolMulti(w.encrypted as EncryptedSecret, transfers);
+          for (const t of transfers) {
+            swept.push({ asset: "SOL", amountRaw: t.lamports, txSignature: sig, to: t.to });
+          }
         }
       }
     } catch (e) {

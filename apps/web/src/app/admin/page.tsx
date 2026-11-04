@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { backendFetch, backendConfigured } from "@/lib/backend";
+import { backendFetch, isBackendConfigured } from "@/lib/backend";
 import {
   AdminDashboardView,
   type AdminUser,
@@ -57,7 +57,7 @@ function ErrorScreen({ title, detail, hint }: { title: string; detail: string; h
 export default async function Admin() {
   await connection();
 
-  if (!backendConfigured) {
+  if (!isBackendConfigured()) {
     return (
       <ErrorScreen
         title="Backend Not Configured"
@@ -67,8 +67,12 @@ export default async function Admin() {
     );
   }
 
+  let fetchError: string | null = null;
   const [dashRes, usersRes, copytradesRes] = await Promise.all([
-    backendFetch("/admin/dashboard").catch(() => null),
+    backendFetch("/admin/dashboard").catch((e) => {
+      fetchError = (e as Error)?.message ?? String(e);
+      return null;
+    }),
     backendFetch("/admin/users").catch(() => null),
     backendFetch("/admin/copytrades").catch(() => null),
   ]);
@@ -78,7 +82,11 @@ export default async function Admin() {
       <ErrorScreen
         title="Backend Gateway Unreachable"
         detail={`Could not establish connection to the copy-trade backend service${dashRes ? ` (HTTP ${dashRes.status})` : ""}.`}
-        hint="Verify that the backend server is running and accessible at the specified BACKEND_URL."
+        hint={
+          fetchError
+            ? `Connection error: ${fetchError}. Check BACKEND_URL in your environment.`
+            : "Verify that the backend server is running and accessible at the specified BACKEND_URL."
+        }
       />
     );
   }

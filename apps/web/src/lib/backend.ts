@@ -4,15 +4,34 @@
  * authentication credentials (API_KEY or Basic auth) so they never reach the browser.
  *
  * Required env (Vercel, server-side):
- * - BACKEND_URL
+ * - BACKEND_URL (falls back to NEXT_PUBLIC_API_URL if unset)
  * - API_KEY (recommended) and/or ADMIN_USER + ADMIN_PASSWORD
  */
-const BASE = (process.env.BACKEND_URL ?? "").replace(/\/+$/, "");
 
-export const backendConfigured =
-  BASE.length > 0 &&
-  (Boolean(process.env.API_KEY) ||
-    (Boolean(process.env.ADMIN_USER) && Boolean(process.env.ADMIN_PASSWORD)));
+export function getBackendUrl(): string {
+  let url = (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/+$/, "");
+  if (!url) return "";
+  if (!/^https?:\/\//i.test(url)) {
+    const isLocal =
+      url.startsWith("localhost") ||
+      url.startsWith("127.0.0.1") ||
+      url.startsWith("0.0.0.0") ||
+      url.startsWith("[::1]");
+    url = (isLocal ? "http://" : "https://") + url;
+  }
+  return url;
+}
+
+export function isBackendConfigured(): boolean {
+  const base = getBackendUrl();
+  return (
+    base.length > 0 &&
+    (Boolean(process.env.API_KEY) ||
+      (Boolean(process.env.ADMIN_USER) && Boolean(process.env.ADMIN_PASSWORD)))
+  );
+}
+
+export const backendConfigured = isBackendConfigured();
 
 function authHeader(): string {
   const user = process.env.ADMIN_USER ?? "";
@@ -21,7 +40,8 @@ function authHeader(): string {
 }
 
 export async function backendFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  if (!BASE) throw new Error("BACKEND_URL is not set");
+  const base = getBackendUrl();
+  if (!base) throw new Error("BACKEND_URL is not set");
 
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -41,7 +61,8 @@ export async function backendFetch(path: string, init: RequestInit = {}): Promis
     headers["authorization"] = `Bearer ${apiKey}`;
   }
 
-  return fetch(`${BASE}${path}`, {
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  return fetch(`${base}${cleanPath}`, {
     ...init,
     headers,
     cache: "no-store",

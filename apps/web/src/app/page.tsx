@@ -2,7 +2,7 @@ export default function Home() {
   const bot = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME ?? "YourBot";
   return (
     <main className="mx-auto flex max-w-2xl flex-1 flex-col gap-6 px-6 py-20 font-sans">
-      <h1 className="text-3xl font-bold">Solana copy-trading bot</h1>
+      <h1 className="text-3xl font-bold">MirrorX copy trading bot</h1>
       <p className="text-zinc-600 dark:text-zinc-400">
         Get your own Solana wallet in Telegram, deposit funds, pick wallets to follow, and the bot
         mirrors their swaps from your wallet.

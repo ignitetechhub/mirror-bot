@@ -84,17 +84,19 @@ const setPending = (id: string, pending: Pending) =>
 bot.command("withdraw", async (ctx) => {
   if (!ctx.user.pinHash) {
     await setPending(ctx.user.id, { action: "set_pin" });
-    return ctx.reply("🔐 First set a withdrawal PIN (4–8 digits). I'll delete your message right after.");
+    return ctx.reply(
+      "🔐 Set a withdrawal PIN (4–8 digits) to secure your account. Your message will be deleted immediately for privacy.",
+    );
   }
   await setPending(ctx.user.id, { action: "withdraw", step: "asset" });
-  return ctx.reply("💸 <b>Withdraw</b>\nChoose the asset to send:", {
+  return ctx.reply("💸 <b>Withdrawal</b>\nSelect the asset to withdraw:", {
     parse_mode: "HTML",
     reply_markup: withdrawAssetKeyboard(),
   });
 });
 bot.callbackQuery("withdraw", async (ctx) => {
   await ctx.answerCallbackQuery();
-  await ctx.reply("Use /withdraw to send funds.");
+  await ctx.reply("Use /withdraw to initiate a withdrawal.");
 });
 
 bot.callbackQuery(/^wd:asset:(SOL|USDT|BNB)$/, async (ctx) => {
@@ -104,15 +106,15 @@ bot.callbackQuery(/^wd:asset:(SOL|USDT|BNB)$/, async (ctx) => {
   const meta = ASSET_META[asset];
   return ctx.reply(
     meta.kind === "sol"
-      ? "Send the destination <b>Solana address</b>:"
-      : `Send the destination <b>${meta.label}</b> address (<code>0x…</code>):`,
+      ? "Enter the destination <b>Solana address</b>:"
+      : `Enter the destination <b>${meta.label}</b> address (<code>0x…</code>):`,
     { parse_mode: "HTML" },
   );
 });
 
 bot.command("cancel", async (ctx) => {
   await setPending(ctx.user.id, null);
-  return ctx.reply("Cancelled.");
+  return ctx.reply("Operation cancelled.");
 });
 
 /* --------------------- text-based flows -------------------- */
@@ -129,7 +131,7 @@ bot.on("message:text", async (ctx, next) => {
       where: { id: ctx.user.id },
       data: { pinHash: await hash(text), pending: Prisma.DbNull },
     });
-    return ctx.reply("✅ PIN saved. Run /withdraw again.");
+    return ctx.reply("✅ PIN saved successfully. Run /withdraw again.");
   }
 
   if (p.action === "withdraw") {
@@ -139,13 +141,16 @@ bot.on("message:text", async (ctx, next) => {
       const ok = meta.kind === "sol" ? isAddress(text) : isEvmAddress(text);
       if (!ok) {
         return ctx.reply(
-          `That is not a valid ${meta.kind === "sol" ? "Solana" : "BEP-20"} address. Try again or send /cancel.`,
+          `Invalid ${meta.kind === "sol" ? "Solana" : "BEP-20"} address. Try again or send /cancel to abort.`,
         );
       }
       await setPending(ctx.user.id, { action: "withdraw", step: "amount", asset, to: text });
-      return ctx.reply(`How much <b>${meta.unit}</b>? (number, or <code>max</code>)`, {
-        parse_mode: "HTML",
-      });
+      return ctx.reply(
+        `Input <b>${meta.unit}</b> amount to withdraw (number, or <code>max</code>):`,
+        {
+          parse_mode: "HTML",
+        },
+      );
     }
     if (p.step === "amount") {
       const balances = await getLedgerBalances(ctx.user.id);
@@ -158,12 +163,12 @@ bot.on("message:text", async (ctx, next) => {
         try {
           raw = parseUnits(text, meta.decimals);
         } catch {
-          return ctx.reply("Send a positive number.");
+          return ctx.reply("Enter a valid positive number.");
         }
-        if (raw <= 0n) return ctx.reply("Send a positive number.");
+        if (raw <= 0n) return ctx.reply("Enter a valid positive number.");
       }
       if (raw <= 0n || raw > bal) {
-        return ctx.reply(`Not enough ${meta.unit}.`);
+        return ctx.reply(`Insufficient ${meta.unit} balance.`);
       }
       await setPending(ctx.user.id, {
         action: "withdraw",
@@ -173,8 +178,10 @@ bot.on("message:text", async (ctx, next) => {
         amountRaw: raw.toString(),
       });
       return ctx.reply(
-        `Confirm: send <b>${meta.fmt(raw)}</b> to\n<code>${p.to}</code>\n\n` +
-          `Enter your PIN to confirm (I'll delete the message), or /cancel.`,
+        `<b>Confirm Withdrawal</b>\n\n` +
+          `Amount: <b>${meta.fmt(raw)}</b>\n` +
+          `Destination: <code>${p.to}</code>\n\n` +
+          `Enter your PIN to confirm (message will be deleted for security), or send /cancel to abort.`,
         { parse_mode: "HTML" },
       );
     }
@@ -182,7 +189,7 @@ bot.on("message:text", async (ctx, next) => {
       await ctx.deleteMessage().catch(() => {});
       const user = await db.user.findUniqueOrThrow({ where: { id: ctx.user.id } });
       if (!(await verify(user.pinHash!, text))) {
-        return ctx.reply("❌ Wrong PIN.");
+        return ctx.reply("❌ Incorrect PIN. Try again or send /cancel to abort.");
       }
       const raw = BigInt(p.amountRaw as string);
       const to = p.to as string;
@@ -204,16 +211,17 @@ bot.on("message:text", async (ctx, next) => {
           data: { status: "FAILED", error: "insufficient balance" },
         });
         await setPending(user.id, null);
-        return ctx.reply(`Not enough ${meta.unit}.`);
+        return ctx.reply(`Insufficient ${meta.unit} balance.`);
       }
       await db.auditLog.create({
         data: { userId: user.id, action: "withdraw_requested", meta: { asset, to, amountRaw: p.amountRaw } },
       });
       await setPending(user.id, null);
       return ctx.reply(
-        `⏳ <b>${meta.fmt(raw)}</b> withdrawal requested.\n\n` +
-          `To: <code>${escapeHtml(to)}</code>\n` +
-          `Your withdrawal is being processed.`,
+        `⏳ <b>Withdrawal Request Submitted</b>\n\n` +
+          `Amount: <b>${meta.fmt(raw)}</b>\n` +
+          `Destination: <code>${escapeHtml(to)}</code>\n\n` +
+          `Your withdrawal is currently being processed.`,
         { parse_mode: "HTML" },
       );
     }
@@ -221,7 +229,7 @@ bot.on("message:text", async (ctx, next) => {
 
   if (p.action === "follow_address") {
     if (!isAddress(text)) {
-      return ctx.reply("That is not a valid Solana address. Try again or send /cancel.");
+      return ctx.reply("Invalid Solana address. Try again or send /cancel to abort.");
     }
     const trader = await db.trader.upsert({
       where: { address: text },
@@ -254,7 +262,7 @@ bot.on("message:text", async (ctx, next) => {
 bot.command("copytrade", async (ctx) => {
   await setPending(ctx.user.id, { action: "follow_address" });
   return ctx.reply(
-    "📈 <b>Copytrade</b>\n\nEnter the address to copytrade:",
+    "📈 <b>Copytrade</b>\n\nEnter the trader's Solana address to copytrade:",
     { parse_mode: "HTML" },
   );
 });
@@ -262,7 +270,7 @@ bot.command("copytrade", async (ctx) => {
 bot.callbackQuery("ct:add", async (ctx) => {
   await ctx.answerCallbackQuery();
   await setPending(ctx.user.id, { action: "follow_address" });
-  await ctx.reply("Enter the address to copytrade:");
+  await ctx.reply("Enter the trader's Solana address to copytrade:");
 });
 
 bot.callbackQuery(/^ct:follow:(.+)$/, async (ctx) => {
@@ -332,10 +340,10 @@ bot.callbackQuery(/^ct:live:(.+)$/, async (ctx) => {
   const f = await ownedFollow(ctx, ctx.match[1]);
   if (!f) return ctx.answerCallbackQuery("Not found.");
   if (process.env.LIVE_TRADING_ALLOWED !== "true" && process.env.SIMULATE_TRADING !== "true") {
-    return ctx.reply("Live trading is not enabled on this deployment yet.");
+    return ctx.reply("Live trading is not currently enabled on this deployment.");
   }
   await db.follow.update({ where: { id: f.id }, data: { paper: false } });
-  await ctx.reply("💵 This follow is now LIVE. Trade sizes apply to real funds.");
+  await ctx.reply("💵 Live copytrading is now active. Orders will execute using real funds.");
   await showFollow(ctx, f.id);
 });
 
@@ -357,7 +365,7 @@ bot.callbackQuery(/^ct:del:(.+)$/, async (ctx) => {
   if (!f) return ctx.answerCallbackQuery("Not found.");
   await db.follow.delete({ where: { id: f.id } });
   await markHeliusDirty();
-  await ctx.reply("🗑 Unfollowed. The leader's Helius subscription will update shortly.");
+  await ctx.reply("🗑 Successfully unfollowed. The subscription will update shortly.");
 });
 
 /** Flag the Helius address list as stale so the worker re-syncs it. */

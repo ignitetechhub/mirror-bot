@@ -10,7 +10,7 @@
  */
 
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import type { EncryptedSecret as LegacyEncryptedSecret } from "./crypto";
+import { getKek, type EncryptedSecret as LegacyEncryptedSecret } from "./crypto";
 
 /** KMS-backed encrypted secret format (v2). */
 export interface KmsEncryptedSecret {
@@ -59,9 +59,7 @@ export class DevKmsProvider implements KmsProvider {
   private kek: Buffer;
 
   constructor() {
-    const k = Buffer.from(process.env.WALLET_KEK_BASE64 ?? "", "base64");
-    if (k.length !== 32) throw new Error("WALLET_KEK_BASE64 must be 32 bytes (base64)");
-    this.kek = k;
+    this.kek = getKek();
   }
 
   async encrypt(dek: Buffer) {

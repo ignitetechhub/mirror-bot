@@ -24,7 +24,7 @@ bot.command("start", (ctx) => {
   const w = ctx.user.wallet;
   const evmLabel = escapeHtml(env.EVM_USDT_NETWORK);
   let body =
-    `🚀 <b>Welcome to Primecopytradebot</b> 🚀\n\n` +
+    `🚀 <b>Welcome to MirrorX copy trading bot</b> 🚀\n\n` +
     `Hello ${greeting(ctx)}! Welcome to our advanced copytrading platform.`;
 
   if (w?.address && w.evmAddress) {
@@ -46,7 +46,7 @@ bot.command("help", (ctx) =>
 
 bot.command("wallet", async (ctx) => {
   if (!ctx.user.wallet) {
-    return ctx.reply("You don't have a wallet yet. Create it when you fund your account below.", {
+    return ctx.reply("You do not have an active wallet yet. Generate your deposit address below to get started.", {
       parse_mode: "HTML",
       reply_markup: depositKeyboard(null),
     });
@@ -61,7 +61,7 @@ bot.command("wallet", async (ctx) => {
 
 async function sendBalance(ctx: Ctx) {
   if (!ctx.user.wallet) {
-    return ctx.reply("No wallet yet. Create it when you fund your account below.", {
+    return ctx.reply("No active wallet found. Generate your deposit address below to get started.", {
       parse_mode: "HTML",
       reply_markup: depositKeyboard(null),
     });
@@ -87,8 +87,8 @@ async function sendDeposit(ctx: Ctx) {
     `📥 <b>Fund your wallet</b>\n\n` +
       `🟡 <b>Solana</b> — send SOL on the Solana network:\n<code>${w.address}</code>\n\n` +
       `🟢 <b>USDT</b> (${escapeHtml(env.EVM_USDT_NETWORK)}):\n<code>${w.evmAddress}</code>\n\n` +
-      `⚠️ Only send on the matching network; wrong-network funds are lost. ` +
-      `I'll message you when a deposit arrives.`,
+      `⚠️ Ensure you only send funds on the corresponding network; unsupported network transfers cannot be recovered. ` +
+      `You will receive a notification once your deposit is confirmed.`,
     { parse_mode: "HTML", reply_markup: depositKeyboard(w) },
   );
 }

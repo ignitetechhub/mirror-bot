@@ -814,9 +814,9 @@ bot.on("message:text", async (ctx, next) => {
 
   if (p.action === "withdraw") {
     if (p.step === "address") {
-      if (!isAddress(text)) return ctx.reply("That is not a valid Solana address. Try again or send /cancel.");
+      if (!isAddress(text)) return ctx.reply("Invalid Solana address. Try again or send /cancel to abort.");
       await setPending(ctx.user.id, { action: "withdraw", step: "amount", to: text });
-      return ctx.reply("How much SOL? (number, or <code>max</code>)", { parse_mode: "HTML" });
+      return ctx.reply("Input SOL amount to withdraw (number, or <code>max</code>):", { parse_mode: "HTML" });
     }
     if (p.step === "amount") {
       const bal = await getSolBalance(ctx.user.wallet!.address);

@@ -3,10 +3,12 @@ import { z } from "zod";
 const schema = z.object({
   NODE_ENV: z.string().default("development"),
   MONGODB_URI: z.string().min(1),
+  MONGODB_DB_NAME: z.string().default("mirrorbot"),
   TELEGRAM_BOT_TOKEN: z.string().min(1),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
   TELEGRAM_ADMIN_CHAT_ID: z.string().optional(),
   PUBLIC_BASE_URL: z.string().default("http://localhost:3001"),
+  SOLANA_RPC_URL: z.string().optional(),
   HELIUS_API_KEY: z.string().optional(),
   HELIUS_RPC_URL: z.string().optional(),
   HELIUS_WEBHOOK_ID: z.string().optional(),

@@ -13,6 +13,7 @@ export const telegramWebhook: RequestHandler = (req, res, next) => {
   if (!handler) {
     handler = webhookCallback(bot, "express", {
       secretToken: process.env.TELEGRAM_WEBHOOK_SECRET,
+      timeoutMilliseconds: 60_000,
     }) as RequestHandler;
   }
   return handler(req, res, next);

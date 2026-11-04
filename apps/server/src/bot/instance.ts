@@ -36,7 +36,7 @@ bot.use(async (ctx, next) => {
   // Wallets are created lazily on first Deposit / Copy-address tap (see wallet.ts),
   // so people who only look around never get a key pair minted.
   if (user.status === "FROZEN") {
-    return ctx.reply("Your account is paused. Contact support.");
+    return ctx.reply("Your account is currently suspended. Contact support for assistance.");
   }
   ctx.user = user;
   await next();
@@ -53,5 +53,5 @@ bot.catch((err) => {
   const who = ctx.from ? `user ${ctx.from.id}` : "an unknown user";
   notifyAdmin(`⚠️ <b>Bot error</b> for ${who}\n<pre>${escapeHtml(cause).slice(0, 800)}</pre>`);
   // Best-effort reply so the user isn't left staring at nothing.
-  ctx.reply("⚠️ Something went wrong. Please try again.").catch(() => {});
+  ctx.reply("⚠️ An unexpected error occurred. Try again later.").catch(() => {});
 });

@@ -1750,11 +1750,11 @@ export function AdminDashboardView({
           {/* Brand */}
           <div className="flex items-center gap-3">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-zinc-900 to-zinc-700 text-sm font-black text-white shadow-xs">
-              P
+              M
             </span>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-sm font-bold tracking-tight sm:text-base">Prime Console</h1>
+                <h1 className="text-sm font-bold tracking-tight sm:text-base">MirrorX Console</h1>
                 <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600">
                   Admin
                 </span>

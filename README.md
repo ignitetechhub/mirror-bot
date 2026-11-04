@@ -1,6 +1,6 @@
-# prime-bot
+# mirror-bot
 
-P.R.I.M.E copy-trading Telegram bot — pnpm monorepo:
+MirrorX copy trading bot — pnpm monorepo:
 
 - `apps/server` — Express backend (Telegram bot, Helius/Telegram webhooks, trading loops). Deploys to Render.
 - `apps/web` — Next.js UI (landing + Telegram Mini App + admin dashboard). Deploys to Vercel.

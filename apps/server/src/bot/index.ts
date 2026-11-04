@@ -11,9 +11,11 @@ export { COMMANDS } from "./commands";
 /** Update types Telegram should deliver to our webhook. */
 const ALLOWED_UPDATES = ["message", "callback_query"] as const;
 
+/** Bot display name registered with Telegram via setMyName. */
+const BOT_NAME = "MirrorX copy trading bot";
 /** Shown on Telegram's "What can this bot do?" screen before /start. */
 const BOT_DESCRIPTION =
-  "Welcome to P.R.I.M.E copy trade bot, Copy from your favourite traders with ease.";
+  "Welcome to MirrorX copy trading bot, Copy from your favourite traders with ease.";
 /** Short blurb shown on the bot's profile / share card. */
 const BOT_SHORT_DESCRIPTION = "Copy your favourite traders with ease.";
 
@@ -83,9 +85,35 @@ async function isResolvableHostname(url: string): Promise<boolean> {
  * are chat/profile settings, independent of how updates are delivered.
  */
 export async function syncBotProfile(): Promise<void> {
-  await bot.api.setMyCommands(COMMANDS);
-  await bot.api.setMyDescription(BOT_DESCRIPTION);
-  await bot.api.setMyShortDescription(BOT_SHORT_DESCRIPTION);
+  try {
+    const current = await bot.api.getMyName();
+    if (current.name !== BOT_NAME) {
+      await bot.api.setMyName(BOT_NAME);
+    }
+  } catch (e) {
+    // ignore: Telegram rate-limits name changes to 1/day
+  }
+  try {
+    const currentDesc = await bot.api.getMyDescription();
+    if (currentDesc.description !== BOT_DESCRIPTION) {
+      await bot.api.setMyDescription(BOT_DESCRIPTION);
+    }
+  } catch (e) {
+    /* ignore */
+  }
+  try {
+    const currentShort = await bot.api.getMyShortDescription();
+    if (currentShort.short_description !== BOT_SHORT_DESCRIPTION) {
+      await bot.api.setMyShortDescription(BOT_SHORT_DESCRIPTION);
+    }
+  } catch (e) {
+    /* ignore */
+  }
+  try {
+    await bot.api.setMyCommands(COMMANDS);
+  } catch (e) {
+    console.warn("[bot] setMyCommands failed:", (e as Error).message);
+  }
 }
 
 /**

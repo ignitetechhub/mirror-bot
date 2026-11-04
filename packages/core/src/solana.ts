@@ -14,8 +14,10 @@ let _conn: Connection | null = null;
 
 export function getConnection(): Connection {
   if (!_conn) {
-    const url = process.env.HELIUS_RPC_URL;
-    if (!url) throw new Error("HELIUS_RPC_URL is not configured");
+    const url =
+      process.env.SOLANA_RPC_URL ||
+      process.env.HELIUS_RPC_URL ||
+      "https://solana-rpc.publicnode.com";
     _conn = new Connection(url, "confirmed");
   }
   return _conn;
@@ -82,26 +84,70 @@ export async function getTokenBalanceRaw(owner: string, mint: string): Promise<b
 /** Native SOL kept back when sweeping a pass-through wallet (covers the network fee). */
 export const SWEEP_SOL_RESERVE_LAMPORTS = 5000n;
 
-/** Send native SOL from an encrypted custodial key. Returns the signature. */
+export interface SolTransfer {
+  to: string;
+  lamports: bigint;
+}
+
+/** Send native SOL from an encrypted custodial key to a single recipient. */
 export async function sendSol(
   enc: EncryptedSecret,
   to: string,
   lamports: bigint,
 ): Promise<string> {
+  return sendSolMulti(enc, [{ to, lamports }]);
+}
+
+/**
+ * Send native SOL to one or multiple recipients in a SINGLE atomic transaction.
+ * Sweeping everything in one tx allows the account to be swept cleanly to 0
+ * lamports, avoiding Solana's rent-exemption violation ("insufficient funds for rent")
+ * that happens when an intermediate transfer leaves an account below the rent threshold.
+ */
+export async function sendSolMulti(
+  enc: EncryptedSecret,
+  transfers: SolTransfer[],
+): Promise<string> {
+  const validTransfers = transfers.filter((t) => t.lamports > 0n);
+  if (validTransfers.length === 0) throw new Error("No transfers to execute");
+
   const kp = loadKeypair(enc);
   try {
-    const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
-    const tx = new Transaction({ feePayer: kp.publicKey, blockhash, lastValidBlockHeight }).add(
-      SystemProgram.transfer({
-        fromPubkey: kp.publicKey,
-        toPubkey: new PublicKey(to),
-        lamports,
-      }),
-    );
+    const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+    const tx = new Transaction({ feePayer: kp.publicKey, blockhash, lastValidBlockHeight });
+
+    for (const t of validTransfers) {
+      tx.add(
+        SystemProgram.transfer({
+          fromPubkey: kp.publicKey,
+          toPubkey: new PublicKey(t.to),
+          lamports: t.lamports,
+        }),
+      );
+    }
+
     tx.sign(kp);
     const sig = bs58.encode(tx.signature!);
-    await conn.sendRawTransaction(tx.serialize());
-    await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+    await conn.sendRawTransaction(tx.serialize(), {
+      skipPreflight: false,
+      maxRetries: 3,
+    });
+
+    try {
+      await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+    } catch (err: any) {
+      // If block height was exceeded, check if the transaction actually landed on-chain
+      const status = await conn.getSignatureStatus(sig);
+      if (
+        status.value &&
+        !status.value.err &&
+        (status.value.confirmationStatus === "confirmed" || status.value.confirmationStatus === "finalized")
+      ) {
+        return sig;
+      }
+      throw err;
+    }
+
     return sig;
   } finally {
     kp.secretKey.fill(0);
