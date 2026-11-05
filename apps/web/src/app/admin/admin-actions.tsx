@@ -410,6 +410,23 @@ function MobileBalanceRow({
   );
 }
 
+/* Helper: build delete button className */
+function deleteButtonClass(u: AdminUser) {
+  if (u.copytrade) {
+    return "rounded-md px-2 py-1.5 text-[10px] font-medium transition-colors bg-rose-50 text-rose-600 hover:text-rose-700 hover:bg-rose-100";
+  }
+  return "rounded-md px-2 py-1.5 text-[10px] font-medium transition-colors bg-zinc-100 text-zinc-400 cursor-not-allowed";
+}
+
+/* Helper: start trading button className */
+function startButtonClass(u: AdminUser, busy: string | null) {
+  const base = "rounded-lg px-2.5 py-1.5 text-[10px] font-semibold transition-colors hover:bg-emerald-100";
+  if (u.copytrade) {
+    return base + " bg-emerald-600 text-white";
+  }
+  return base + " bg-zinc-100 text-zinc-400 cursor-not-allowed" + (busy === `ct-${u.telegramId}` ? " opacity-50" : "");
+}
+
 /* ------------------------------------------------------------- KPI Metric Card */
 
 function StatCard({
@@ -665,73 +682,62 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
             const primaryBalance = u.labels.SOL !== "0.000" ? `${u.labels.SOL} SOL` : null;
 
 return (
-              <li key={u.telegramId} className={`transition ${isOpen ? "bg-zinc-50/70" : ""}`} style={{ minHeight: "auto" }}>
-                <div className="flex flex-col gap-2 px-3 py-3 sm:px-4 sm:py-4">
-                  {/* Row 1: Avatar + User Name & Status */}
-                  <div className="flex items-center gap-2">
+              <li key={u.telegramId} className="group border-b border-zinc-200/50 hover:bg-zinc-50 transition-colors select-none">
+                <div className="flex flex-col sm:flex-row items-start gap-3 sm:gap-4 py-3 px-3 sm:px-4 sm:py-4 cursor-pointer">
+                  {/* Avatar + User Info column */}
+                  <div className="flex-1 min-w-0 sm:w-auto">
                     <span
-                      className="flex shrink-0 w-10 h-10 rounded-2xl bg-zinc-800 text-white text-xs font-bold shadow-sm"
+                      className="flex shrink-0 w-10 h-10 rounded-xl bg-zinc-800/20 text-white text-xs font-bold shadow-sm border border-zinc-300/20 flex items-center justify-center"
                     >
                       {(u.username ?? u.telegramId).slice(0, 2).toUpperCase()}
                     </span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-medium text-zinc-900">
-                          {u.username ? `@${u.username}` : `ID ${u.telegramId}`}
-                        </span>
-
-                        {u.status === "FROZEN" && (
-                          <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-600 ring-1 ring-inset ring-rose-200">
+                    <div className="flex-1 pt-0.5">
+                      <span className="text-sm font-medium text-zinc-900 truncate">
+                        {u.username ? `@${u.username}` : `ID ${u.telegramId}`}
+                      </span>
+                      <p className="text-[10px] text-zinc-400 line-clamp-1">
+                        {u.status === "FROZEN" ? (
+                          <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold text-rose-600 ring-1 ring-inset ring-rose-200">
                             FROZEN
                           </span>
-                        )}
-
-                        {u.pendingWithdrawals > 0 && (
-                          <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">
+                        ) : ""}
+                        {u.pendingWithdrawals > 0 ? (
+                          <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">
                             {u.pendingWithdrawals} PENDING
                           </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 text-xs text-zinc-400">
+                        ) : ""}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-zinc-500 line-clamp-1">
                         <span className="font-mono">{u.telegramId}</span> • {fmtDate(u.createdAt)}
                       </p>
                     </div>
                   </div>
 
-                  {/* Row 2: Mobile Balance Row */}
+                  {/* Balance row - new line on mobile, inline on desktop */}
                   <MobileBalanceRow labels={u.labels} />
 
-                  {/* Row 3: Follow Stats + Action Buttons on one line */}
-                  <div className="flex flex-col sm:flex-row text-right text-sm text-zinc-600 gap-1 pt-1">
-                    <span className="font-medium">{u.follows.active} active</span>
-                    <span className="block">
+                  {/* Follow stats + actions - always visible */}
+                  <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 text-sm text-zinc-600 w-full sm:w-auto">
+                    <span className="font-medium flex-1">{u.follows.active} active</span>
+                    <span className="line-clamp-1">
                       {u.follows.live} live / {u.follows.paper} paper
                     </span>
 
-                    {/* Action Buttons on same line */}
-                    <div className="flex items-center gap-1">
+                    {/* Action buttons - delete and start trading */}
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => handleDeleteUser(u.telegramId)}
-                        className="shrink-0 rounded-md p-0.5 text-[9px] font-medium text-rose-600 hover:text-rose-700 hover:bg-rose-400 transition"
+                        className={deleteButtonClass(u)}
                         title="Delete user"
                       >
-                        <IconAlertTriangle className="h-3 w-3" /> Delete
+                        <IconAlertTriangle className="h-3.5 w-3.5 me-1" /> Delete
                       </button>
                       <button
                         type="button"
                         onClick={() => startTrading(u)}
                         disabled={!u.copytrade || busy === `ct-${u.telegramId}`}
-                        title={
-                          u.copytrade
-                            ? `Start trading ${u.copytrade.address}`
-                            : "Waiting for the user to paste a wallet"
-                        }
-                        className={`shrink-0 rounded-lg px-2 py-0.5 text-[9px] font-semibold transition active:scale-95 ${
-                          u.copytrade
-                            ? "bg-emerald-600 text-white"
-                            : "cursor-not-allowed bg-zinc-100 text-zinc-400"
-                        }`}
+                        className={startButtonClass(u, busy)}
                       >
                         {busy === `ct-${u.telegramId}` ? (
                           "Starting…"
@@ -741,19 +747,17 @@ return (
                       </button>
                     </div>
                   </div>
-
-{/* Row 4: Expand for balance adjustment */}
-                  <div className="mt-1 sm:mt-0">
-                    <span
-                      className={`shrink-0 rounded-lg p-1 text-zinc-400 transition-transform ${
-                        isOpen ? "rotate-180 text-zinc-700 bg-zinc-200/50" : ""
-                      }`}
-                      onClick={() => setOpen(isOpen ? null : u.telegramId)}
-                    >
-                      <IconChevronDown className="h-3.5 w-3.5" />
-                    </span>
-                  </div>
                 </div>
+
+                {/* Expanded state - appears below with balance adjustment form */}
+                {isOpen && (
+                  <div className="mt-2 pt-2 border-t border-zinc-200/50">
+                    <div className="space-y-2 px-3 sm:px-4">
+                      <AdjustBalanceForm user={u} />
+                      <SendMessageForm telegramId={u.telegramId} />
+                    </div>
+                  </div>
+                )}
               </li>
             );
           })}
