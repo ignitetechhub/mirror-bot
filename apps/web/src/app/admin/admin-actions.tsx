@@ -501,6 +501,26 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
       .finally(() => setBusy(null));
   }
 
+  async function handleDeleteUser(telegramId: string) {
+    if (!window.confirm("Are you sure you want to delete this user?")) return;
+    setBusy(`del-${telegramId}`);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/users/delete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ telegramId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Failed to delete user");
+      router.refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const filtered = useMemo(() => {
     let list = users;
 
@@ -695,6 +715,14 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
                   >
                     <IconChevronDown className="h-4 w-4" />
                   </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteUser(u.telegramId)}
+                  className="shrink-0 rounded-md p-1 text-[10px] font-medium text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition"
+                  title="Delete user"
+                >
+                  <IconAlertTriangle className="h-3.5 w-3.5" /> Delete
                 </button>
 
                 <button
