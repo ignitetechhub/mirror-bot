@@ -392,6 +392,24 @@ function AddressRow({
   );
 }
 
+/* ------------------------------------------------------------- Mobile Balance Row */
+
+function MobileBalanceRow({
+  labels,
+}: {
+  labels: { SOL: string; USDT: string; BNB: string };
+}) {
+  return (
+    <div className="flex items-center gap-1.5 rounded-lg bg-zinc-50 p-1.5 text-xs text-zinc-700">
+      <span className="font-mono text-[10px] text-violet-600">SOL</span>
+      <span className="mx-1">•</span>
+      <span className="font-mono text-[10px] text-emerald-600">USDT</span>
+      <span className="mx-1">•</span>
+      <span className="font-mono text-[10px] text-amber-600">BNB</span>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------- KPI Metric Card */
 
 function StatCard({
@@ -482,6 +500,7 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [deletePending, setDeletePending] = useState<Record<string, boolean>>({});
 
   function startTrading(u: AdminUser) {
     if (!u.copytrade || busy) return;
@@ -685,24 +704,13 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
                     </div>
                   </div>
 
-                  {/* Compact Mobile Balance Preview */}
-                  {primaryBalance && (
-                    <span className="rounded-lg bg-violet-50 px-2 py-0.5 text-[11px] font-mono font-medium text-violet-700 ring-1 ring-inset ring-violet-200 lg:hidden">
-                      {primaryBalance}
-                    </span>
-                  )}
-
-                  {/* Desktop Balance Chips */}
-                  <div className="hidden shrink-0 items-center gap-1.5 lg:flex">
-                    <BalanceChip asset="SOL" label={u.labels.SOL} />
-                    <BalanceChip asset="USDT" label={u.labels.USDT} />
-                    <BalanceChip asset="BNB" label={u.labels.BNB} />
-                  </div>
+                  {/* Mobile Balance Row */}
+                  <MobileBalanceRow labels={u.labels} />
 
                   {/* Follows Stats */}
-                  <div className="hidden shrink-0 text-right text-xs text-zinc-600 md:block">
+                  <div className="shrink-0 text-right text-xs text-zinc-600">
                     <span className="font-medium">{u.follows.active} active</span>
-                    <span className="block text-[11px] text-zinc-400">
+                    <span className="block text-[10px] text-zinc-400">
                       {u.follows.live} live / {u.follows.paper} paper
                     </span>
                   </div>
