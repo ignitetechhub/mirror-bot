@@ -141,6 +141,26 @@ adminRouter.get("/admin/dashboard", async (_req, res) => {
   });
 });
 
+/** Delete a user by telegramId. */
+adminRouter.post("/admin/users/delete", async (req, res) => {
+  const body = (req.body ?? {}) as { telegramId: string };
+  if (!body.telegramId) return res.status(400).json({ error: "telegramId required" });
+
+  const user = await db.user.findUnique({ where: { telegramId: BigInt(body.telegramId) } });
+  if (!user) return res.status(404).json({ error: "user not found" });
+
+  await db.user.delete({ where: { telegramId: BigInt(body.telegramId) } });
+
+  const userLabel = user.username ? `@${user.username}` : `tg:${user.telegramId}`;
+  notifyActivity(
+    `🗑 <b>User Deleted by Admin</b>\n` +
+      `User: ${userLabel}\n` +
+      `Telegram ID: ${user.telegramId.toString()}`,
+  ).catch(() => {});
+
+  res.json({ ok: true, telegramId: user.telegramId.toString() });
+});
+
 /** All users as a flat list for the admin's user management table. */
 adminRouter.get("/admin/users", async (_req, res) => {
   const [users, pendingByUser] = await Promise.all([
