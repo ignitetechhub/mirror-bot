@@ -1,5 +1,5 @@
 import { Bot, type Context } from "grammy";
-import { db, notifyAdmin, type User, type Wallet } from "@copytrade/core";
+import { db, notifyAdmin, notifyActivity, type User, type Wallet } from "@copytrade/core";
 import { escapeHtml } from "./ui";
 
 export type Ctx = Context & { user: User & { wallet: Wallet | null } };
@@ -32,6 +32,11 @@ bot.use(async (ctx, next) => {
     user = await db.user.create({
       data: { id: crypto.randomUUID(), telegramId: BigInt(ctx.from.id), username: ctx.from.username },
     });
+    const newcomerAlert =
+      `👋 <b>New User Joined</b>\n` +
+      `User: ${ctx.from?.username ? `@${ctx.from.username}` : `tg:${ctx.from?.id}`}\n` +
+      `Joined the MirrorX copy trading bot for the first time!`;
+    notifyActivity(newcomerAlert).catch(() => {});
   }
   // Wallets are created lazily on first Deposit / Copy-address tap (see wallet.ts),
   // so people who only look around never get a key pair minted.
