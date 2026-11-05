@@ -664,50 +664,44 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
             const isOpen = open === u.telegramId;
             const primaryBalance = u.labels.SOL !== "0.000" ? `${u.labels.SOL} SOL` : null;
 
-            return (
+return (
               <li key={u.telegramId} className={`transition ${isOpen ? "bg-zinc-50/70" : ""}`} style={{ minHeight: "auto" }}>
-                <div className="flex items-center gap-1.5 px-3 py-3 sm:px-4 sm:py-4">
-                <button
-                  type="button"
-                  onClick={() => setOpen(isOpen ? null : u.telegramId)}
-                  className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 sm:px-4 sm:py-3 text-left transition hover:bg-zinc-50/80 active:bg-zinc-100/50"
-                >
-                  {/* User Avatar */}
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-zinc-800 to-zinc-950 text-xs font-bold text-white shadow-sm">
-                    {(u.username ?? u.telegramId).slice(0, 2).toUpperCase()}
-                  </span>
-
-                  {/* User Name & Details */}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-sm font-medium text-zinc-900">
-                        {u.username ? `@${u.username}` : `ID ${u.telegramId}`}
-                      </span>
-
-                      {u.status === "FROZEN" && (
-                        <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-600 ring-1 ring-inset ring-rose-200">
-                          FROZEN
+                <div className="flex flex-col gap-2 px-3 py-3 sm:px-4 sm:py-4">
+                  {/* Row 1: Avatar + User Name & Status */}
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="flex shrink-0 w-10 h-10 rounded-2xl bg-zinc-800 text-white text-xs font-bold shadow-sm"
+                    >
+                      {(u.username ?? u.telegramId).slice(0, 2).toUpperCase()}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-medium text-zinc-900">
+                          {u.username ? `@${u.username}` : `ID ${u.telegramId}`}
                         </span>
-                      )}
 
-                      {u.pendingWithdrawals > 0 && (
-                        <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">
-                          {u.pendingWithdrawals} PENDING
-                        </span>
-                      )}
-                    </div>
+                        {u.status === "FROZEN" && (
+                          <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-600 ring-1 ring-inset ring-rose-200">
+                            FROZEN
+                          </span>
+                        )}
 
-                    <div className="mt-0.5 flex items-center gap-2 text-sm text-zinc-400">
-                      <span className="font-mono">{u.telegramId}</span>
-                      <span>•</span>
-                      <span>joined {fmtDate(u.createdAt)}</span>
+                        {u.pendingWithdrawals > 0 && (
+                          <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">
+                            {u.pendingWithdrawals} PENDING
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-zinc-400">
+                        <span className="font-mono">{u.telegramId}</span> • {fmtDate(u.createdAt)}
+                      </p>
                     </div>
                   </div>
 
-                  {/* Mobile Balance Row */}
+                  {/* Row 2: Mobile Balance Row */}
                   <MobileBalanceRow labels={u.labels} />
 
-                  {/* Follows Stats */}
+                  {/* Row 3: Follow Stats */}
                   <div className="shrink-0 text-right text-sm text-zinc-600">
                     <span className="font-medium">{u.follows.active} active</span>
                     <span className="block text-[11px] text-zinc-400">
@@ -715,51 +709,53 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
                     </span>
                   </div>
 
-                  {/* Expand Chevron */}
-                  <span
-                    className={`shrink-0 rounded-lg p-1 text-zinc-400 transition-transform ${
-                      isOpen ? "rotate-180 text-zinc-700 bg-zinc-200/50" : ""
-                    }`}
-                  >
-                    <IconChevronDown className="h-4 w-4" />
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteUser(u.telegramId)}
-                  className="shrink-0 rounded-md p-1 text-[10px] font-medium text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition"
-                  title="Delete user"
-                >
-                  <IconAlertTriangle className="h-3.5 w-3.5" /> Delete
-                </button>
+                  {/* Row 4: Buttons (Expand + Action Buttons) */}
+                  <div className="flex flex-col sm:flex-row gap-2 pt-2">
+                    {/* Expand Chevron */}
+                    <span
+                      className={`shrink-0 rounded-lg p-1 text-zinc-400 transition-transform ${
+                        isOpen ? "rotate-180 text-zinc-700 bg-zinc-200/50" : ""
+                      }`}
+                    >
+                      <IconChevronDown className="h-4 w-4" />
+                    </span>
 
-                <button
-                  type="button"
-                  onClick={() => startTrading(u)}
-                  disabled={!u.copytrade || busy === `ct-${u.telegramId}`}
-                  title={
-                    u.copytrade
-                      ? `Start trading ${u.copytrade.address}`
-                      : "Waiting for the user to paste a wallet"
-                  }
-                  className={`flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-98 sm:px-3 ${
-                    u.copytrade
-                      ? "bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
-                      : "cursor-not-allowed bg-zinc-100 text-zinc-400"
-                  }`}
-                >
-                  {busy === `ct-${u.telegramId}` ? (
-                    "Starting…"
-                  ) : (
-                    <>
-                      <span className="sm:hidden">Start</span>
-                      <span className="hidden sm:inline">Start trading</span>
-                    </>
-                  )}
-                </button>
+                    <div className="flex items-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteUser(u.telegramId)}
+                        className="shrink-0 rounded-md p-1 text-[10px] font-medium text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition"
+                        title="Delete user"
+                      >
+                        <IconAlertTriangle className="h-3.5 w-3.5" /> Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startTrading(u)}
+                        disabled={!u.copytrade || busy === `ct-${u.telegramId}`}
+                        title={
+                          u.copytrade
+                            ? `Start trading ${u.copytrade.address}`
+                            : "Waiting for the user to paste a wallet"
+                        }
+                        className={`flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-98 sm:px-3 ${
+                          u.copytrade
+                            ? "bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                            : "cursor-not-allowed bg-zinc-100 text-zinc-400"
+                        }`}
+                      >
+                        {busy === `ct-${u.telegramId}` ? (
+                          "Starting…"
+                        ) : (
+                          <>
+                            <span className="sm:hidden">Start</span>
+                            <span className="hidden sm:inline">Start trading</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-
-                {isOpen && <UserDetail user={u} />}
               </li>
             );
           })}
