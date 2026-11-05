@@ -9,4 +9,4 @@ MirrorX copy trading bot — pnpm monorepo:
 See `.env.example` (root, local dev) and the per-app `.env.example` files for configuration.
 # betaOne
  new features added
-new responsiveness addedfix the  fixed 23
+new responsiveness addedfix the  fixed 23 fd
