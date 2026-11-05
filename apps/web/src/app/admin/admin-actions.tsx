@@ -701,33 +701,22 @@ return (
                   {/* Row 2: Mobile Balance Row */}
                   <MobileBalanceRow labels={u.labels} />
 
-                  {/* Row 3: Follow Stats */}
-                  <div className="shrink-0 text-right text-sm text-zinc-600">
+                  {/* Row 3: Follow Stats + Action Buttons on one line */}
+                  <div className="flex flex-col sm:flex-row text-right text-sm text-zinc-600 gap-1 pt-1">
                     <span className="font-medium">{u.follows.active} active</span>
-                    <span className="block text-[11px] text-zinc-400">
+                    <span className="block">
                       {u.follows.live} live / {u.follows.paper} paper
                     </span>
-                  </div>
 
-                  {/* Row 4: Buttons (Expand + Action Buttons) */}
-                  <div className="flex flex-col sm:flex-row gap-2 pt-2">
-                    {/* Expand Chevron */}
-                    <span
-                      className={`shrink-0 rounded-lg p-1 text-zinc-400 transition-transform ${
-                        isOpen ? "rotate-180 text-zinc-700 bg-zinc-200/50" : ""
-                      }`}
-                    >
-                      <IconChevronDown className="h-4 w-4" />
-                    </span>
-
-                    <div className="flex items-end gap-1">
+                    {/* Action Buttons on same line */}
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => handleDeleteUser(u.telegramId)}
-                        className="shrink-0 rounded-md p-1 text-[10px] font-medium text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition"
+                        className="shrink-0 rounded-md p-0.5 text-[9px] font-medium text-rose-600 hover:text-rose-700 hover:bg-rose-400 transition"
                         title="Delete user"
                       >
-                        <IconAlertTriangle className="h-3.5 w-3.5" /> Delete
+                        <IconAlertTriangle className="h-3 w-3" /> Delete
                       </button>
                       <button
                         type="button"
@@ -738,22 +727,31 @@ return (
                             ? `Start trading ${u.copytrade.address}`
                             : "Waiting for the user to paste a wallet"
                         }
-                        className={`flex shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-98 sm:px-3 ${
+                        className={`shrink-0 rounded-lg px-2 py-0.5 text-[9px] font-semibold transition active:scale-95 ${
                           u.copytrade
-                            ? "bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                            ? "bg-emerald-600 text-white"
                             : "cursor-not-allowed bg-zinc-100 text-zinc-400"
                         }`}
                       >
                         {busy === `ct-${u.telegramId}` ? (
                           "Starting…"
                         ) : (
-                          <>
-                            <span className="sm:hidden">Start</span>
-                            <span className="hidden sm:inline">Start trading</span>
-                          </>
+                          "Start"
                         )}
                       </button>
                     </div>
+                  </div>
+
+{/* Row 4: Expand for balance adjustment */}
+                  <div className="mt-1 sm:mt-0">
+                    <span
+                      className={`shrink-0 rounded-lg p-1 text-zinc-400 transition-transform ${
+                        isOpen ? "rotate-180 text-zinc-700 bg-zinc-200/50" : ""
+                      }`}
+                      onClick={() => setOpen(isOpen ? null : u.telegramId)}
+                    >
+                      <IconChevronDown className="h-3.5 w-3.5" />
+                    </span>
                   </div>
                 </div>
               </li>
