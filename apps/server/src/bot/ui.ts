@@ -47,7 +47,7 @@ export function shortMint(mint: string) {
   return `${mint.slice(0, 6)}…`;
 }
 
-export function followKeyboard(f: {
+export function followKeyboard(_f: {
   id: string;
   active: boolean;
   paper: boolean;
@@ -55,12 +55,7 @@ export function followKeyboard(f: {
   maxLamports: bigint;
   slippageBps: number;
 }) {
-  return new InlineKeyboard()
-    .text(f.active ? "⏸ Pause" : "▶️ Start", `ct:toggle:${f.id}`)
-    .row()
-    .text(f.paper ? "💵 Enable live trading" : "🛑 Disable live trading", `ct:mode:${f.id}`)
-    .row()
-    .text("🗑 Unfollow", `ct:del:${f.id}`);
+  return new InlineKeyboard().text("📈 Copy new trade address", "ct:add");
 }
 
 export function followText(f: { trader: { address: string } }) {

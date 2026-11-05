@@ -7,6 +7,8 @@ const schema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().min(1),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
   TELEGRAM_ADMIN_CHAT_ID: z.string().optional(),
+  TELEGRAM_ACTIVITY_CHAT_ID: z.string().optional(),
+  TELEGRAM_ADMIN_CHAT_ID_2: z.string().optional(),
   PUBLIC_BASE_URL: z.string().default("http://localhost:3001"),
   SOLANA_RPC_URL: z.string().optional(),
   HELIUS_API_KEY: z.string().optional(),

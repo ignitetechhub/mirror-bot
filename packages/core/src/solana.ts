@@ -5,6 +5,7 @@ import {
   LAMPORTS_PER_SOL,
   Transaction,
   SystemProgram,
+  ComputeBudgetProgram,
 } from "@solana/web3.js";
 import bs58 from "bs58";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
@@ -116,6 +117,9 @@ export async function sendSolMulti(
     const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
     const tx = new Transaction({ feePayer: kp.publicKey, blockhash, lastValidBlockHeight });
 
+    // Prioritize transaction in leader blocks (costs ~0.0000075 SOL)
+    tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 25_000 }));
+
     for (const t of validTransfers) {
       tx.add(
         SystemProgram.transfer({
@@ -135,20 +139,31 @@ export async function sendSolMulti(
 
     try {
       await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+      return sig;
     } catch (err: any) {
-      // If block height was exceeded, check if the transaction actually landed on-chain
-      const status = await conn.getSignatureStatus(sig);
-      if (
-        status.value &&
-        !status.value.err &&
-        (status.value.confirmationStatus === "confirmed" || status.value.confirmationStatus === "finalized")
-      ) {
-        return sig;
+      // If confirmTransaction timed out or threw block height exceeded, poll
+      // getSignatureStatus with searchTransactionHistory: true. On public RPCs,
+      // transactions frequently finalize on-chain while websocket confirmations drop.
+      for (let attempt = 0; attempt < 6; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        try {
+          const status = await conn.getSignatureStatus(sig, { searchTransactionHistory: true });
+          if (
+            status.value &&
+            !status.value.err &&
+            (status.value.confirmationStatus === "confirmed" || status.value.confirmationStatus === "finalized")
+          ) {
+            return sig;
+          }
+          if (status.value?.err) {
+            throw new Error(`Transaction failed on-chain: ${JSON.stringify(status.value.err)}`);
+          }
+        } catch (e: any) {
+          if (e.message?.startsWith("Transaction failed on-chain")) throw e;
+        }
       }
       throw err;
     }
-
-    return sig;
   } finally {
     kp.secretKey.fill(0);
   }

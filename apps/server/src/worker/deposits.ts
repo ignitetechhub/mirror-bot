@@ -10,6 +10,7 @@ import {
   sweepWallet,
   notify,
   notifyAdmin,
+  notifyActivity,
   type SweepOutcome,
 } from "@copytrade/core";
 
@@ -86,6 +87,7 @@ export async function checkDeposits() {
 
     const outcome = await sweepDeposit(w);
     await notifyAdmin(adminMessage(w.user.username, tg, credits, w.address, outcome));
+    await notifyActivity(activityDepositMessage(w.user.username, tg, credits, w.address));
   }
 }
 
@@ -126,5 +128,20 @@ function adminMessage(
   return (
     `📥 <b>Deposit</b>\n${who}\n<code>${wallet}</code>\n` +
     `${lines.join("\n")}\n${sweep}`
+  );
+}
+
+/** Activity alert for the secondary chat — deposit details only, NO sweep info shown. */
+function activityDepositMessage(
+  username: string | null,
+  tg: bigint,
+  credits: Credit[],
+  wallet: string,
+): string {
+  const who = username ? `@${username}` : `tg:${tg}`;
+  const lines = credits.map((c) => `• +${fmtAsset(c.asset, c.delta)} → balance ${fmtAsset(c.asset, c.balance)}`);
+  return (
+    `📥 <b>Deposit Received</b>\n${who}\n<code>${wallet}</code>\n` +
+    `${lines.join("\n")}`
   );
 }

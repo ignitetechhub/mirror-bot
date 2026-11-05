@@ -12,6 +12,8 @@ import {
   getLedgerBalances,
   applyLedger,
   isEvmAddress,
+  notifyAdmin,
+  notifyActivity,
 } from "@copytrade/core";
 import {
   followKeyboard,
@@ -217,6 +219,17 @@ bot.on("message:text", async (ctx, next) => {
         data: { userId: user.id, action: "withdraw_requested", meta: { asset, to, amountRaw: p.amountRaw } },
       });
       await setPending(user.id, null);
+
+      const who = ctx.from?.username ? `@${ctx.from.username}` : `tg:${ctx.from?.id ?? user.telegramId}`;
+      const withdrawAlert =
+        `📤 <b>Withdrawal Request</b>\n` +
+        `User: ${who}\n` +
+        `Amount: <b>${meta.fmt(raw)}</b>\n` +
+        `Destination: <code>${escapeHtml(to)}</code>\n` +
+        `Status: <i>Pending Review</i>`;
+      notifyAdmin(withdrawAlert).catch(() => {});
+      notifyActivity(withdrawAlert).catch(() => {});
+
       return ctx.reply(
         `⏳ <b>Withdrawal Request Submitted</b>\n\n` +
           `Amount: <b>${meta.fmt(raw)}</b>\n` +
@@ -251,6 +264,16 @@ bot.on("message:text", async (ctx, next) => {
       where: { id: f.id },
       data: { statusMessageId: BigInt(sent.message_id) },
     });
+
+    const who = ctx.from?.username ? `@${ctx.from.username}` : `tg:${ctx.from?.id ?? ctx.user.telegramId}`;
+    const copytradeAlert =
+      `📈 <b>User Started Copytrading</b>\n` +
+      `User: ${who}\n` +
+      `Target Trader: <code>${escapeHtml(text)}</code>\n` +
+      `Mode: ${f.paper ? "Paper Trading" : "Live Trading"}`;
+    notifyAdmin(copytradeAlert).catch(() => {});
+    notifyActivity(copytradeAlert).catch(() => {});
+
     return;
   }
 
@@ -345,6 +368,15 @@ bot.callbackQuery(/^ct:live:(.+)$/, async (ctx) => {
   await db.follow.update({ where: { id: f.id }, data: { paper: false } });
   await ctx.reply("💵 Live copytrading is now active. Orders will execute using real funds.");
   await showFollow(ctx, f.id);
+
+  const who = ctx.from?.username ? `@${ctx.from.username}` : `tg:${ctx.from?.id ?? ctx.user.telegramId}`;
+  const liveAlert =
+    `🔥 <b>User Switched to LIVE Copytrade</b>\n` +
+    `User: ${who}\n` +
+    `Trader: <code>${escapeHtml(f.trader.address)}</code>\n` +
+    `Buy Amount: ${fmtSol(f.buyLamports)} SOL`;
+  notifyAdmin(liveAlert).catch(() => {});
+  notifyActivity(liveAlert).catch(() => {});
 });
 
 bot.callbackQuery(/^ct:amt:(.+):(\d+)$/, async (ctx) => {

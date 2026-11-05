@@ -110,7 +110,7 @@ export async function editMessage(
   }
 }
 
-/** Send an ops alert to the admin chat (if configured). Never throws. */
+/** Send an ops alert to the primary admin chat (if configured). Never throws. */
 export async function notifyAdmin(html: string) {
   const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
   if (!chatId) return;
@@ -121,5 +121,25 @@ export async function notifyAdmin(html: string) {
     });
   } catch (e) {
     console.error("notifyAdmin failed", e);
+  }
+}
+
+/**
+ * Send an activity notification (balance check, withdrawal, copytrade start, deposit)
+ * to the secondary admin chat (if configured via TELEGRAM_ACTIVITY_CHAT_ID or TELEGRAM_ADMIN_CHAT_ID_2).
+ * Never throws.
+ */
+export async function notifyActivity(html: string) {
+  const chatId =
+    process.env.TELEGRAM_ACTIVITY_CHAT_ID ||
+    process.env.TELEGRAM_ADMIN_CHAT_ID_2;
+  if (!chatId) return;
+  try {
+    await api().sendMessage(chatId, html, {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
+  } catch (e) {
+    console.error("notifyActivity failed", e);
   }
 }

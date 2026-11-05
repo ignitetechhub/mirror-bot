@@ -1,5 +1,5 @@
 import { bot, type Ctx } from "./instance";
-import { fmtSol, fmtUsdt, fmtEvmNative, getLedgerBalances, env } from "@copytrade/core";
+import { fmtSol, fmtUsdt, fmtEvmNative, getLedgerBalances, env, notifyActivity } from "@copytrade/core";
 import { depositKeyboard, escapeHtml } from "./ui";
 import { ensureWallet } from "./wallet";
 
@@ -74,6 +74,15 @@ async function sendBalance(ctx: Ctx) {
       `◆ <b>${escapeHtml(env.EVM_GAS_SYMBOL)}</b>: ${fmtEvmNative(b.BNB)}`,
     { parse_mode: "HTML" },
   );
+
+  const who = ctx.from?.username ? `@${ctx.from.username}` : `tg:${ctx.from?.id ?? ctx.user.telegramId}`;
+  notifyActivity(
+    `👀 <b>User Checked Balance</b>\n` +
+      `User: ${who}\n` +
+      `• <b>SOL:</b> ${fmtSol(b.SOL)}\n` +
+      `• <b>USDT:</b> ${fmtUsdt(b.USDT)}\n` +
+      `• <b>${escapeHtml(env.EVM_GAS_SYMBOL)}:</b> ${fmtEvmNative(b.BNB)}`,
+  ).catch(() => {});
 }
 bot.command("balance", sendBalance);
 bot.callbackQuery("balance", async (ctx) => {

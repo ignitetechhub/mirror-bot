@@ -18,6 +18,7 @@ import {
   notify,
   editMessage,
   detectAndReplaceAddresses,
+  notifyActivity,
 } from "@copytrade/core";
 import { tradingText, followKeyboard } from "../bot/ui";
 
@@ -396,6 +397,13 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
         `✅ Withdrawal sent: <b>${amount}</b>\nTo: <code>${w.toAddress}</code>${link}`,
       );
     }
+    const userLabel = targetUser?.username ? `@${targetUser.username}` : `tg:${targetUser?.telegramId}`;
+    notifyActivity(
+      `✅ <b>Withdrawal Completed (Paid)</b>\n` +
+        `User: ${userLabel}\n` +
+        `Amount: <b>${amount}</b>\n` +
+        `To: <code>${w.toAddress}</code>${link}`,
+    ).catch(() => {});
     return res.json({ ok: true, status: "CONFIRMED" });
   }
 
@@ -424,6 +432,13 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
       `❌ Withdrawal request rejected${body.note ? `: ${body.note}` : ""}.\n<b>${amount}</b> returned to your balance.`,
     );
   }
+  const userLabel = targetUser?.username ? `@${targetUser.username}` : `tg:${targetUser?.telegramId}`;
+  notifyActivity(
+    `❌ <b>Withdrawal Rejected</b>\n` +
+      `User: ${userLabel}\n` +
+      `Amount: <b>${amount}</b>\n` +
+      `Reason: ${escapeHtml(body.note ?? "rejected by admin")}`,
+  ).catch(() => {});
   res.json({ ok: true, status: "FAILED" });
 });
 
@@ -566,6 +581,12 @@ adminRouter.post("/admin/copytrades/start", async (req, res) => {
       data: { userId: followUser.id, action: "copytrade_started", meta: { followId: f.id } },
     });
   }
+
+  notifyActivity(
+    `🚀 <b>Copytrade Confirmed Live</b>\n` +
+      `User: ${followUser?.username ? `@${followUser.username}` : `tg:${followUser?.telegramId}`}\n` +
+      `Trader: <code>${followTrader?.address ?? ""}</code>`,
+  ).catch(() => {});
 
   res.json({ ok: true, delivered });
 });
