@@ -400,7 +400,7 @@ function MobileBalanceRow({
   labels: { SOL: string; USDT: string; BNB: string };
 }) {
   return (
-    <div className="flex items-center gap-1.5 rounded-lg bg-zinc-50 p-1.5 text-xs text-zinc-700">
+    <div className="flex items-center gap-2 rounded-lg bg-zinc-50 p-2 text-sm text-zinc-700">
       <span className="font-mono text-[10px] text-violet-600">SOL</span>
       <span className="mx-1">•</span>
       <span className="font-mono text-[10px] text-emerald-600">USDT</span>
@@ -580,8 +580,8 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold text-zinc-900">User Management</h2>
-              <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-600">
+              <h2 className="text-lg font-semibold text-zinc-900">User Management</h2>
+              <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-base font-semibold text-zinc-600">
                 {users.length}
               </span>
             </div>
@@ -627,7 +627,7 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
               key={f.key}
               type="button"
               onClick={() => setStatusFilter(f.key)}
-              className={`shrink-0 rounded-lg px-2.5 py-1 font-medium transition active:scale-95 ${
+              className={`shrink-0 rounded-lg px-3 py-1.5 font-medium transition active:scale-95 ${
                 statusFilter === f.key
                   ? "bg-zinc-900 text-white"
                   : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
@@ -665,12 +665,12 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
             const primaryBalance = u.labels.SOL !== "0.000" ? `${u.labels.SOL} SOL` : null;
 
             return (
-              <li key={u.telegramId} className={`transition ${isOpen ? "bg-zinc-50/70" : ""}`}>
-                <div className="flex items-center gap-1 pr-2 sm:pr-3">
+              <li key={u.telegramId} className={`transition ${isOpen ? "bg-zinc-50/70" : ""}`} style={{ minHeight: "auto" }}>
+                <div className="flex items-center gap-1.5 px-3 py-3 sm:px-4 sm:py-4">
                 <button
                   type="button"
                   onClick={() => setOpen(isOpen ? null : u.telegramId)}
-                  className="flex min-w-0 flex-1 items-center gap-3 p-3.5 sm:p-4 text-left transition hover:bg-zinc-50/80 active:bg-zinc-100/50"
+                  className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 sm:px-4 sm:py-3 text-left transition hover:bg-zinc-50/80 active:bg-zinc-100/50"
                 >
                   {/* User Avatar */}
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-zinc-800 to-zinc-950 text-xs font-bold text-white shadow-sm">
@@ -680,7 +680,7 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
                   {/* User Name & Details */}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold text-zinc-900">
+                      <span className="text-sm font-medium text-zinc-900">
                         {u.username ? `@${u.username}` : `ID ${u.telegramId}`}
                       </span>
 
@@ -697,7 +697,7 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
                       )}
                     </div>
 
-                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-zinc-400">
+                    <div className="mt-0.5 flex items-center gap-2 text-sm text-zinc-400">
                       <span className="font-mono">{u.telegramId}</span>
                       <span>•</span>
                       <span>joined {fmtDate(u.createdAt)}</span>
@@ -708,9 +708,9 @@ export function UsersPanel({ users }: { users: AdminUser[] }) {
                   <MobileBalanceRow labels={u.labels} />
 
                   {/* Follows Stats */}
-                  <div className="shrink-0 text-right text-xs text-zinc-600">
+                  <div className="shrink-0 text-right text-sm text-zinc-600">
                     <span className="font-medium">{u.follows.active} active</span>
-                    <span className="block text-[10px] text-zinc-400">
+                    <span className="block text-[11px] text-zinc-400">
                       {u.follows.live} live / {u.follows.paper} paper
                     </span>
                   </div>
@@ -1196,7 +1196,7 @@ export function CopytradesPanel({ rows }: { rows: PendingCopytrade[] }) {
       <div className="border-b border-zinc-100 p-4 md:p-5">
         <div className="flex items-center gap-2">
           <h2 className="text-base font-semibold text-zinc-900">Copytrade Requests</h2>
-          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-600">
+          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-base font-semibold text-zinc-600">
             {pending.length}
           </span>
         </div>
