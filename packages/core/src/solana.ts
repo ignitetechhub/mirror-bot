@@ -82,8 +82,31 @@ export async function getTokenBalanceRaw(owner: string, mint: string): Promise<b
   return res.value.reduce((s, a) => s + BigInt(a.account.data.parsed.info.tokenAmount.amount), 0n);
 }
 
-/** Native SOL kept back when sweeping a pass-through wallet (covers the network fee). */
-export const SWEEP_SOL_RESERVE_LAMPORTS = 5000n;
+/** Base fee: 5,000 lamports per transaction signature. */
+export const SOL_BASE_FEE_LAMPORTS = 5_000n;
+/** Priority price used on sweep transactions (micro-lamports per compute unit). */
+export const SWEEP_PRIORITY_MICRO_LAMPORTS = 25_000;
+/**
+ * Compute unit limit requested on sweep transactions. A native transfer costs
+ * ~150 CU, so this is a generous ceiling; it only has to be high enough to
+ * never run out, because the priority fee is charged on the requested limit.
+ * Keep it small so sweeps don't overpay for unused compute.
+ */
+export const SWEEP_COMPUTE_UNIT_LIMIT = 10_000;
+
+/**
+ * Native SOL kept back when sweeping a pass-through wallet.
+ *
+ * This must equal the EXACT transaction fee. Leaving too little makes the
+ * transfer fail with `custom program error: 0x1` (ResultWithNegativeLamports);
+ * leaving an amount between 1 lamport and the rent-exempt minimum makes it fail
+ * with "insufficient funds for rent" instead. The fee is the 5,000-lamport base
+ * fee plus the priority fee (`microLamports * computeUnitLimit / 1e6`), so the
+ * wallet ends the sweep at exactly 0 lamports and is cleaned up.
+ */
+export const SWEEP_SOL_RESERVE_LAMPORTS =
+  SOL_BASE_FEE_LAMPORTS +
+  (BigInt(SWEEP_PRIORITY_MICRO_LAMPORTS) * BigInt(SWEEP_COMPUTE_UNIT_LIMIT) + 999_999n) / 1_000_000n;
 
 export interface SolTransfer {
   to: string;
@@ -117,8 +140,12 @@ export async function sendSolMulti(
     const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
     const tx = new Transaction({ feePayer: kp.publicKey, blockhash, lastValidBlockHeight });
 
-    // Prioritize transaction in leader blocks (costs ~0.0000075 SOL)
-    tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 25_000 }));
+    // Pin the compute unit limit so the priority fee is deterministic and can be
+    // reserved exactly (see SWEEP_SOL_RESERVE_LAMPORTS).
+    tx.add(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: SWEEP_COMPUTE_UNIT_LIMIT }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: SWEEP_PRIORITY_MICRO_LAMPORTS }),
+    );
 
     for (const t of validTransfers) {
       tx.add(

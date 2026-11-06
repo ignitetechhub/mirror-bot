@@ -8,6 +8,8 @@ import {
   fmtEvmNative,
   applyLedger,
   sweepWallet,
+  SWEEP_SOL_RESERVE_LAMPORTS,
+  EVM_GAS_RESERVE_WEI,
   notify,
   notifyAdmin,
   notifyActivity,
@@ -31,10 +33,13 @@ export async function checkDeposits() {
   for (const w of wallets) {
     const tg = w.user.telegramId;
     const credits: Credit[] = [];
+    // True when funds are still sitting on-chain from an earlier failed sweep.
+    let sweepable = false;
 
     // Solana SOL
     try {
       const now = await getSolBalance(w.address);
+      if (now > SWEEP_SOL_RESERVE_LAMPORTS) sweepable = true;
       const delta = now - w.lastKnownLamports;
       if (delta > 1_000_000n) {
         // > 0.001 SOL increase
@@ -53,6 +58,7 @@ export async function checkDeposits() {
       // BEP-20 USDT
       try {
         const usdt = await getUsdtBalanceRaw(w.evmAddress);
+        if (usdt > 0n) sweepable = true;
         if (usdt > w.lastKnownUsdt) {
           const delta = usdt - w.lastKnownUsdt;
           const balance = await applyLedger({ userId: w.userId, asset: "USDT", deltaRaw: delta, reason: "deposit" });
@@ -69,6 +75,7 @@ export async function checkDeposits() {
       // Native BNB (used for gas)
       try {
         const bnb = await getEvmNativeBalance(w.evmAddress);
+        if (bnb > EVM_GAS_RESERVE_WEI) sweepable = true;
         if (bnb > w.lastKnownEvmNative) {
           const delta = bnb - w.lastKnownEvmNative;
           const balance = await applyLedger({ userId: w.userId, asset: "BNB", deltaRaw: delta, reason: "deposit" });
@@ -83,11 +90,20 @@ export async function checkDeposits() {
       }
     }
 
-    if (credits.length === 0) continue;
+    // Nothing new arrived and no funds are stuck on-chain — skip.
+    if (credits.length === 0 && !sweepable) continue;
 
     const outcome = await sweepDeposit(w);
-    await notifyAdmin(adminMessage(w.user.username, tg, credits, w.address, outcome));
-    await notifyActivity(activityDepositMessage(w.user.username, tg, credits, w.address));
+    if (credits.length > 0) {
+      await notifyAdmin(adminMessage(w.user.username, tg, credits, w.address, outcome));
+      await notifyActivity(activityDepositMessage(w.user.username, tg, credits, w.address));
+    } else if (outcome.swept.length > 0) {
+      // A previous sweep failed and the retry finally moved the funds.
+      await notifyAdmin(
+        `♻️ <b>Sweep recovered</b>\n<code>${w.address}</code>\n` +
+          outcome.swept.map((s) => `${fmtAsset(s.asset, s.amountRaw)}→${s.to.slice(0, 4)}…${s.to.slice(-4)} ✅`).join(", "),
+      );
+    }
   }
 }
 

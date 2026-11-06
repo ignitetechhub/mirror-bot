@@ -76,8 +76,9 @@ export async function sweepWallet(w: SweepableWallet): Promise<SweepOutcome> {
   if (op1Sol) {
     try {
       const bal = await getSolBalance(w.address);
-      // Single transaction with 1 or 2 instructions costs 1 base fee.
-      // Sweeping cleanly to 0 lamports in one tx prevents Solana's rent-exemption error.
+      // `SWEEP_SOL_RESERVE_LAMPORTS` is the exact fee (base + priority) for this
+      // single-signature transaction. Sweeping cleanly to 0 lamports in one tx
+      // prevents Solana's rent-exemption error.
       const reserve = SWEEP_SOL_RESERVE_LAMPORTS;
       const total = bal - reserve;
       if (total > 0n) {
