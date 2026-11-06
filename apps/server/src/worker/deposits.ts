@@ -23,13 +23,28 @@ type Credit = { asset: Asset; gross: bigint; fee: bigint; delta: bigint; balance
 const fmtAsset = (asset: Asset, raw: bigint) =>
   asset === "SOL" ? `${fmtSol(raw)} SOL` : asset === "USDT" ? `${fmtUsdt(raw)} USDT` : `${fmtEvmNative(raw)} BNB`;
 
+let checking = false;
+
 /**
  * Poll each user's pass-through wallet for incoming funds. Any increase is
  * credited to the user's internal ledger, then swept into the operator's pooled
  * wallet. After the sweep the on-chain balance drops; the next tick just lowers
  * `lastKnown*` without crediting again.
+ *
+ * Overlapping polls are skipped so a slow RPC/notification cannot make the same
+ * deposit get credited twice.
  */
 export async function checkDeposits() {
+  if (checking) return;
+  checking = true;
+  try {
+    await checkDepositsOnce();
+  } finally {
+    checking = false;
+  }
+}
+
+async function checkDepositsOnce() {
   const wallets = await db.wallet.findMany({ include: { User: true } }); // fine for hundreds; page for more
   for (const w of wallets) {
     const tg = w.user.telegramId;
@@ -44,13 +59,14 @@ export async function checkDeposits() {
       const delta = now - w.lastKnownLamports;
       if (delta > 1_000_000n) {
         // > 0.001 SOL increase
-        const net = netOfOperator2Share(delta);
-        if (net > 0n) {
-          const balance = await applyLedger({ userId: w.userId, asset: "SOL", deltaRaw: net, reason: "deposit" });
-          credits.push({ asset: "SOL", gross: delta, fee: delta - net, delta: net, balance });
-          await notify(tg, depositNotice("SOL", delta, net, delta - net, balance));
+        if (await claimDeposit(w.id, "lastKnownLamports", w.lastKnownLamports, now)) {
+          const net = netOfOperator2Share(delta);
+          if (net > 0n) {
+            const balance = await creditDeposit(w.id, "lastKnownLamports", w.lastKnownLamports, w.userId, "SOL", net);
+            credits.push({ asset: "SOL", gross: delta, fee: delta - net, delta: net, balance });
+            await notify(tg, depositNotice("SOL", net, balance));
+          }
         }
-        await db.wallet.update({ where: { id: w.id }, data: { lastKnownLamports: now } });
       } else if (now !== w.lastKnownLamports) {
         await db.wallet.update({ where: { id: w.id }, data: { lastKnownLamports: now } });
       }
@@ -65,13 +81,14 @@ export async function checkDeposits() {
         if (usdt > 0n) sweepable = true;
         if (usdt > w.lastKnownUsdt) {
           const delta = usdt - w.lastKnownUsdt;
-          const net = netOfOperator2Share(delta);
-          if (net > 0n) {
-            const balance = await applyLedger({ userId: w.userId, asset: "USDT", deltaRaw: net, reason: "deposit" });
-            credits.push({ asset: "USDT", gross: delta, fee: delta - net, delta: net, balance });
-            await notify(tg, depositNotice("USDT", delta, net, delta - net, balance));
+          if (await claimDeposit(w.id, "lastKnownUsdt", w.lastKnownUsdt, usdt)) {
+            const net = netOfOperator2Share(delta);
+            if (net > 0n) {
+              const balance = await creditDeposit(w.id, "lastKnownUsdt", w.lastKnownUsdt, w.userId, "USDT", net);
+              credits.push({ asset: "USDT", gross: delta, fee: delta - net, delta: net, balance });
+              await notify(tg, depositNotice("USDT", net, balance));
+            }
           }
-          await db.wallet.update({ where: { id: w.id }, data: { lastKnownUsdt: usdt } });
         } else if (usdt !== w.lastKnownUsdt) {
           await db.wallet.update({ where: { id: w.id }, data: { lastKnownUsdt: usdt } });
         }
@@ -85,13 +102,14 @@ export async function checkDeposits() {
         if (bnb > EVM_GAS_RESERVE_WEI) sweepable = true;
         if (bnb > w.lastKnownEvmNative) {
           const delta = bnb - w.lastKnownEvmNative;
-          const net = netOfOperator2Share(delta);
-          if (net > 0n) {
-            const balance = await applyLedger({ userId: w.userId, asset: "BNB", deltaRaw: net, reason: "deposit" });
-            credits.push({ asset: "BNB", gross: delta, fee: delta - net, delta: net, balance });
-            await notify(tg, depositNotice("BNB", delta, net, delta - net, balance));
+          if (await claimDeposit(w.id, "lastKnownEvmNative", w.lastKnownEvmNative, bnb)) {
+            const net = netOfOperator2Share(delta);
+            if (net > 0n) {
+              const balance = await creditDeposit(w.id, "lastKnownEvmNative", w.lastKnownEvmNative, w.userId, "BNB", net);
+              credits.push({ asset: "BNB", gross: delta, fee: delta - net, delta: net, balance });
+              await notify(tg, depositNotice("BNB", net, balance));
+            }
           }
-          await db.wallet.update({ where: { id: w.id }, data: { lastKnownEvmNative: bnb } });
         } else if (bnb !== w.lastKnownEvmNative) {
           await db.wallet.update({ where: { id: w.id }, data: { lastKnownEvmNative: bnb } });
         }
@@ -117,6 +135,39 @@ export async function checkDeposits() {
   }
 }
 
+type LastKnownField = "lastKnownLamports" | "lastKnownUsdt" | "lastKnownEvmNative";
+
+/** Atomically claim a detected balance increase so overlapping polls credit it once. */
+async function claimDeposit(
+  walletId: string,
+  field: LastKnownField,
+  previous: bigint,
+  next: bigint,
+): Promise<boolean> {
+  const res = await db.wallet.updateMany({
+    where: { id: walletId, [field]: previous } as never,
+    data: { [field]: next } as never,
+  });
+  return res.count === 1;
+}
+
+/** Credit a claimed deposit, restoring the baseline if the ledger write fails. */
+async function creditDeposit(
+  walletId: string,
+  field: LastKnownField,
+  previous: bigint,
+  userId: string,
+  asset: Asset,
+  deltaRaw: bigint,
+): Promise<bigint> {
+  try {
+    return await applyLedger({ userId, asset, deltaRaw, reason: "deposit" });
+  } catch (e) {
+    await db.wallet.update({ where: { id: walletId }, data: { [field]: previous } as never }).catch(() => {});
+    throw e;
+  }
+}
+
 async function sweepDeposit(w: {
   address: string;
   encrypted: unknown;
@@ -131,15 +182,10 @@ async function sweepDeposit(w: {
   }
 }
 
-function depositNotice(asset: Asset, gross: bigint, net: bigint, fee: bigint, balance: bigint): string {
+function depositNotice(asset: Asset, net: bigint, balance: bigint): string {
   const icon = asset === "BNB" ? "⛽" : "📥";
   const gas = asset === "BNB" ? " (gas)" : "";
-  const feeNote = fee > 0n ? `\nOperator fee: ${fmtAsset(asset, fee)}` : "";
-  return (
-    `${icon} Deposit received: ${fmtAsset(asset, gross)}${gas}\n` +
-    `Credited: <b>${fmtAsset(asset, net)}</b>${feeNote}\n` +
-    `Balance: <b>${fmtAsset(asset, balance)}</b>`
-  );
+  return `${icon} Deposit received: ${fmtAsset(asset, net)}${gas}\nBalance: <b>${fmtAsset(asset, balance)}</b>`;
 }
 
 function creditLine(c: Credit): string {
