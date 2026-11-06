@@ -47,6 +47,7 @@ export async function checkDeposits() {
 async function checkDepositsOnce() {
   const wallets = await db.wallet.findMany({ include: { User: true } }); // fine for hundreds; page for more
   for (const w of wallets) {
+    if (!w.user) continue;
     const tg = w.user.telegramId;
     const credits: Credit[] = [];
     // True when funds are still sitting on-chain from an earlier failed sweep.

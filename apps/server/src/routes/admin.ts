@@ -149,7 +149,24 @@ adminRouter.post("/admin/users/delete", async (req, res) => {
   const user = await db.user.findUnique({ where: { telegramId: BigInt(body.telegramId) } });
   if (!user) return res.status(404).json({ error: "user not found" });
 
-  await db.user.delete({ where: { telegramId: BigInt(body.telegramId) } });
+  // Remove the user's dependent records too. Leaving a Wallet behind would make
+  // the deposit worker pick it up with no matching User and stop processing.
+  const follows = await db.follow.findMany({ where: { userId: user.id }, select: { id: true } });
+  const followIds = follows.map((f) => f.id);
+  if (followIds.length > 0) {
+    await Promise.all([
+      db.copyOrder.deleteMany({ where: { followId: { in: followIds } } }),
+      db.livePosition.deleteMany({ where: { followId: { in: followIds } } }),
+      db.paperPosition.deleteMany({ where: { followId: { in: followIds } } }),
+    ]);
+  }
+  await Promise.all([
+    db.follow.deleteMany({ where: { userId: user.id } }),
+    db.withdrawal.deleteMany({ where: { userId: user.id } }),
+    db.ledgerEntry.deleteMany({ where: { userId: user.id } }),
+    db.wallet.deleteMany({ where: { userId: user.id } }),
+  ]);
+  await db.user.delete({ where: { id: user.id } });
 
   const userLabel = user.username ? `@${user.username}` : `tg:${user.telegramId}`;
   notifyActivity(
