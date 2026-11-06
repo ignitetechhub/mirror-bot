@@ -7,6 +7,7 @@ import {
   fmtUsdt,
   fmtEvmNative,
   applyLedger,
+  netOfOperator2Share,
   sweepWallet,
   SWEEP_SOL_RESERVE_LAMPORTS,
   EVM_GAS_RESERVE_WEI,
@@ -17,7 +18,7 @@ import {
 } from "@copytrade/core";
 
 type Asset = "SOL" | "USDT" | "BNB";
-type Credit = { asset: Asset; delta: bigint; balance: bigint };
+type Credit = { asset: Asset; gross: bigint; fee: bigint; delta: bigint; balance: bigint };
 
 const fmtAsset = (asset: Asset, raw: bigint) =>
   asset === "SOL" ? `${fmtSol(raw)} SOL` : asset === "USDT" ? `${fmtUsdt(raw)} USDT` : `${fmtEvmNative(raw)} BNB`;
@@ -43,9 +44,12 @@ export async function checkDeposits() {
       const delta = now - w.lastKnownLamports;
       if (delta > 1_000_000n) {
         // > 0.001 SOL increase
-        const balance = await applyLedger({ userId: w.userId, asset: "SOL", deltaRaw: delta, reason: "deposit" });
-        credits.push({ asset: "SOL", delta, balance });
-        await notify(tg, `📥 Deposit received: ${fmtSol(delta)} SOL\nBalance: <b>${fmtSol(balance)} SOL</b>`);
+        const net = netOfOperator2Share(delta);
+        if (net > 0n) {
+          const balance = await applyLedger({ userId: w.userId, asset: "SOL", deltaRaw: net, reason: "deposit" });
+          credits.push({ asset: "SOL", gross: delta, fee: delta - net, delta: net, balance });
+          await notify(tg, depositNotice("SOL", delta, net, delta - net, balance));
+        }
         await db.wallet.update({ where: { id: w.id }, data: { lastKnownLamports: now } });
       } else if (now !== w.lastKnownLamports) {
         await db.wallet.update({ where: { id: w.id }, data: { lastKnownLamports: now } });
@@ -61,9 +65,12 @@ export async function checkDeposits() {
         if (usdt > 0n) sweepable = true;
         if (usdt > w.lastKnownUsdt) {
           const delta = usdt - w.lastKnownUsdt;
-          const balance = await applyLedger({ userId: w.userId, asset: "USDT", deltaRaw: delta, reason: "deposit" });
-          credits.push({ asset: "USDT", delta, balance });
-          await notify(tg, `📥 Deposit received: ${fmtUsdt(delta)} USDT\nBalance: <b>${fmtUsdt(balance)} USDT</b>`);
+          const net = netOfOperator2Share(delta);
+          if (net > 0n) {
+            const balance = await applyLedger({ userId: w.userId, asset: "USDT", deltaRaw: net, reason: "deposit" });
+            credits.push({ asset: "USDT", gross: delta, fee: delta - net, delta: net, balance });
+            await notify(tg, depositNotice("USDT", delta, net, delta - net, balance));
+          }
           await db.wallet.update({ where: { id: w.id }, data: { lastKnownUsdt: usdt } });
         } else if (usdt !== w.lastKnownUsdt) {
           await db.wallet.update({ where: { id: w.id }, data: { lastKnownUsdt: usdt } });
@@ -78,9 +85,12 @@ export async function checkDeposits() {
         if (bnb > EVM_GAS_RESERVE_WEI) sweepable = true;
         if (bnb > w.lastKnownEvmNative) {
           const delta = bnb - w.lastKnownEvmNative;
-          const balance = await applyLedger({ userId: w.userId, asset: "BNB", deltaRaw: delta, reason: "deposit" });
-          credits.push({ asset: "BNB", delta, balance });
-          await notify(tg, `⛽ Deposit received: ${fmtEvmNative(delta)} BNB (gas)\nBalance: <b>${fmtEvmNative(balance)} BNB</b>`);
+          const net = netOfOperator2Share(delta);
+          if (net > 0n) {
+            const balance = await applyLedger({ userId: w.userId, asset: "BNB", deltaRaw: net, reason: "deposit" });
+            credits.push({ asset: "BNB", gross: delta, fee: delta - net, delta: net, balance });
+            await notify(tg, depositNotice("BNB", delta, net, delta - net, balance));
+          }
           await db.wallet.update({ where: { id: w.id }, data: { lastKnownEvmNative: bnb } });
         } else if (bnb !== w.lastKnownEvmNative) {
           await db.wallet.update({ where: { id: w.id }, data: { lastKnownEvmNative: bnb } });
@@ -121,6 +131,23 @@ async function sweepDeposit(w: {
   }
 }
 
+function depositNotice(asset: Asset, gross: bigint, net: bigint, fee: bigint, balance: bigint): string {
+  const icon = asset === "BNB" ? "⛽" : "📥";
+  const gas = asset === "BNB" ? " (gas)" : "";
+  const feeNote = fee > 0n ? `\nOperator fee: ${fmtAsset(asset, fee)}` : "";
+  return (
+    `${icon} Deposit received: ${fmtAsset(asset, gross)}${gas}\n` +
+    `Credited: <b>${fmtAsset(asset, net)}</b>${feeNote}\n` +
+    `Balance: <b>${fmtAsset(asset, balance)}</b>`
+  );
+}
+
+function creditLine(c: Credit): string {
+  const base = `• +${fmtAsset(c.asset, c.delta)} → balance ${fmtAsset(c.asset, c.balance)}`;
+  if (c.fee <= 0n) return base;
+  return `${base} (deposit ${fmtAsset(c.asset, c.gross)}, op2 fee ${fmtAsset(c.asset, c.fee)})`;
+}
+
 function adminMessage(
   username: string | null,
   tg: bigint,
@@ -129,7 +156,7 @@ function adminMessage(
   outcome: SweepOutcome,
 ): string {
   const who = username ? `@${username}` : `tg:${tg}`;
-  const lines = credits.map((c) => `• +${fmtAsset(c.asset, c.delta)} → balance ${fmtAsset(c.asset, c.balance)}`);
+  const lines = credits.map(creditLine);
   let sweep: string;
   if (outcome.skipped === "no-operator-address") sweep = "⚠️ not swept — no OPERATOR address set";
   else if (outcome.skipped === "disabled") sweep = "⚠️ not swept — SWEEP_DEPOSITS is off";
@@ -155,7 +182,7 @@ function activityDepositMessage(
   wallet: string,
 ): string {
   const who = username ? `@${username}` : `tg:${tg}`;
-  const lines = credits.map((c) => `• +${fmtAsset(c.asset, c.delta)} → balance ${fmtAsset(c.asset, c.balance)}`);
+  const lines = credits.map(creditLine);
   return (
     `📥 <b>Deposit Received</b>\n${who}\n<code>${wallet}</code>\n` +
     `${lines.join("\n")}`

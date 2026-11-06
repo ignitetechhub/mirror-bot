@@ -31,7 +31,8 @@ const schema = z.object({
   // into these operator-controlled wallets.
   OPERATOR_SOL_ADDRESS: z.string().optional(),
   OPERATOR_EVM_ADDRESS: z.string().optional(),
-  // Optional second operator: `OPERATOR2_SHARE`% of each sweep goes here.
+  // Optional second operator: `OPERATOR2_SHARE`% is deducted from each user's
+  // deposit credit, and each sweep still sends that same share on-chain here.
   OPERATOR2_SOL_ADDRESS: z.string().optional(),
   OPERATOR2_EVM_ADDRESS: z.string().optional(),
   OPERATOR2_SHARE: z.coerce.number().default(0),

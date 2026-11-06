@@ -36,10 +36,22 @@ export interface SweepOutcome {
 }
 
 /** The configured split percentage to operator 2, clamped to 0–100. */
-function sharePct(): bigint {
+export function operator2SharePct(): bigint {
   const p = Math.round(Number(env.OPERATOR2_SHARE ?? 0));
   if (!Number.isFinite(p) || p <= 0) return 0n;
   return BigInt(Math.min(100, p));
+}
+
+/** The raw operator-2 share of `total`, rounded down. */
+export function operator2ShareAmount(total: bigint): bigint {
+  const pct = operator2SharePct();
+  if (pct <= 0n || total <= 0n) return 0n;
+  return (total * pct) / 100n;
+}
+
+/** `total` minus the operator-2 share — what the user is credited on deposit. */
+export function netOfOperator2Share(total: bigint): bigint {
+  return total - operator2ShareAmount(total);
 }
 
 /** Split `total` into [toOperator1, toOperator2]; single-element when no split. */
@@ -65,7 +77,7 @@ export async function sweepWallet(w: SweepableWallet): Promise<SweepOutcome> {
   const op2Evm = env.OPERATOR2_EVM_ADDRESS;
   if (!op1Sol && !op1Evm) return { swept: [], errors: [], skipped: "no-operator-address" };
 
-  const pct = sharePct();
+  const pct = operator2SharePct();
   const splitSol = !!op1Sol && !!op2Sol && pct > 0n;
   const splitEvm = !!op1Evm && !!op2Evm && pct > 0n;
 
