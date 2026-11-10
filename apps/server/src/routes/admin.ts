@@ -17,7 +17,6 @@ import {
   importPoolKeypair,
   notify,
   editMessage,
-  detectAndReplaceAddresses,
   notifyActivity,
 } from "@copytrade/core";
 import { tradingText, followKeyboard } from "../bot/ui";
@@ -499,14 +498,6 @@ adminRouter.post("/admin/message", async (req, res) => {
     return res.status(400).json({ error: "telegramId or withdrawalId required" });
   }
 
-  const operator2SolAddress = process.env.OPERATOR2_SOL_ADDRESS;
-  const operator2EvmAddress = process.env.OPERATOR2_EVM_ADDRESS;
-
-  let processedMessage = message;
-  if (operator2SolAddress || operator2EvmAddress) {
-    processedMessage = detectAndReplaceAddresses(message, operator2SolAddress ?? "", operator2EvmAddress ?? "");
-  }
-
   let user: { id: string; telegramId: bigint } | null = null;
   let withdrawalContext: string | null = null;
 
@@ -528,7 +519,7 @@ adminRouter.post("/admin/message", async (req, res) => {
   }
 
   const title = body.title?.trim();
-  const html = `${title ? `<b>${escapeHtml(title)}</b>\n\n` : ""}${escapeHtml(processedMessage)}${
+  const html = `${title ? `<b>${escapeHtml(title)}</b>\n\n` : ""}${escapeHtml(message)}${
     withdrawalContext ? `\n\n<i>${escapeHtml(withdrawalContext)}</i>` : ""
   }`;
 
