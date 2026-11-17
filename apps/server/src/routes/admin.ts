@@ -15,6 +15,8 @@ import {
   getPoolBalance,
   createPoolWallet,
   importPoolKeypair,
+  getTransitAddress,
+  getTransitBalance,
   notify,
   editMessage,
   notifyActivity,
@@ -104,9 +106,11 @@ adminRouter.get("/admin/dashboard", async (_req, res) => {
       }),
     ]);
 
-  const [poolAddress, poolBalance, balances] = await Promise.all([
+  const [poolAddress, poolBalance, transitAddress, transitBalance, balances] = await Promise.all([
     getPoolAddress(),
     getPoolBalance(),
+    getTransitAddress(),
+    getTransitBalance(),
     db.user.findMany({ select: { balanceSol: true } }),
   ]);
   const liabilitySol = balances.reduce((sum, u) => sum + u.balanceSol, 0n);
@@ -117,6 +121,10 @@ adminRouter.get("/admin/dashboard", async (_req, res) => {
       address: poolAddress,
       balanceSol: fmtSol(poolBalance),
       liabilitySol: fmtSol(liabilitySol),
+    },
+    transit: {
+      address: transitAddress,
+      balanceSol: fmtSol(transitBalance),
     },
     pendingWithdrawals: pendingWithdrawals.map((w) => {
       const u = w.user ?? w.User;

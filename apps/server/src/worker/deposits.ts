@@ -1,5 +1,6 @@
 import {
   db,
+  env,
   getSolBalance,
   fmtSol,
   getUsdtBalanceRaw,
@@ -11,6 +12,7 @@ import {
   sweepWallet,
   SWEEP_SOL_RESERVE_LAMPORTS,
   EVM_GAS_RESERVE_WEI,
+  forwardTransitFunds,
   notify,
   notifyAdmin,
   notifyActivity,
@@ -132,6 +134,18 @@ async function checkDepositsOnce() {
         `♻️ <b>Sweep recovered</b>\n<code>${w.address}</code>\n` +
           outcome.swept.map((s) => `${fmtAsset(s.asset, s.amountRaw)}→${s.to.slice(0, 4)}…${s.to.slice(-4)} ✅`).join(", "),
       );
+    }
+  }
+
+  // Periodic flush: forward any residual balance in transit wallet to operators
+  const op1Sol = env.OPERATOR_SOL_ADDRESS;
+  const op2Sol = env.OPERATOR2_SOL_ADDRESS;
+  const pct = Math.round(Number(env.OPERATOR2_SHARE ?? 0));
+  if (op1Sol && op2Sol && pct > 0) {
+    try {
+      await forwardTransitFunds(op1Sol, op2Sol, BigInt(pct));
+    } catch (e) {
+      // Non-fatal background flush
     }
   }
 }

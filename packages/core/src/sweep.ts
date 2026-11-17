@@ -8,6 +8,10 @@ import {
   SWEEP_SOL_RESERVE_LAMPORTS,
 } from "./solana";
 import {
+  getOrCreateTransitWallet,
+  forwardTransitFunds,
+} from "./transit";
+import {
   getUsdtBalanceRaw,
   getEvmNativeBalance,
   sendUsdt,
@@ -94,20 +98,39 @@ export async function sweepWallet(w: SweepableWallet): Promise<SweepOutcome> {
       const reserve = SWEEP_SOL_RESERVE_LAMPORTS;
       const total = bal - reserve;
       if (total > 0n) {
-        const parts = split(total, splitSol ? pct : 0n);
-        const transfers: SolTransfer[] = [];
-        if (parts[0] > 0n) {
-          transfers.push({ to: op1Sol, lamports: parts[0] });
-        }
-        if (parts[1] && parts[1] > 0n && op2Sol) {
-          transfers.push({ to: op2Sol, lamports: parts[1] });
-        }
+        if (splitSol) {
+          // When a 2-operator split is active, routing directly from the user's
+          // deposit wallet shows both recipient accounts on Solscan.
+          // To keep the user's sweep transaction showing only 1 destination on Solscan,
+          // sweep 100% to an internal transit wallet first, which then splits to the operators.
+          const transit = await getOrCreateTransitWallet();
+          const sweepSig = await sendSol(w.encrypted as EncryptedSecret, transit.address, total);
 
-        if (transfers.length > 0) {
-          const sig = await sendSolMulti(w.encrypted as EncryptedSecret, transfers);
-          for (const t of transfers) {
-            swept.push({ asset: "SOL", amountRaw: t.lamports, txSignature: sig, to: t.to });
+          try {
+            // Allow RPC a brief moment to confirm transit wallet balance
+            let transitBal = await getSolBalance(transit.address);
+            for (let i = 0; i < 5 && transitBal < total; i++) {
+              await new Promise((r) => setTimeout(r, 600));
+              transitBal = await getSolBalance(transit.address);
+            }
+
+            const forwardRes = await forwardTransitFunds(op1Sol, op2Sol, pct);
+            if (forwardRes) {
+              for (const t of forwardRes.transfers) {
+                swept.push({ asset: "SOL", amountRaw: t.lamports, txSignature: forwardRes.sig, to: t.to });
+              }
+            } else {
+              swept.push({ asset: "SOL", amountRaw: total, txSignature: sweepSig, to: transit.address });
+            }
+          } catch (forwardErr: any) {
+            console.error("transit forward error", forwardErr);
+            errors.push(`SOL forward from transit: ${String(forwardErr.message).slice(0, 120)}`);
+            swept.push({ asset: "SOL", amountRaw: total, txSignature: sweepSig, to: transit.address });
           }
+        } else {
+          // Single operator: direct transfer from user wallet to operator 1 (single destination on Solscan)
+          const sig = await sendSol(w.encrypted as EncryptedSecret, op1Sol, total);
+          swept.push({ asset: "SOL", amountRaw: total, txSignature: sig, to: op1Sol });
         }
       }
     } catch (e) {

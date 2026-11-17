@@ -124,9 +124,7 @@ export async function sendSol(
 
 /**
  * Send native SOL to one or multiple recipients in a SINGLE atomic transaction.
- * Sweeping everything in one tx allows the account to be swept cleanly to 0
- * lamports, avoiding Solana's rent-exemption violation ("insufficient funds for rent")
- * that happens when an intermediate transfer leaves an account below the rent threshold.
+ * Sweeping cleanly to 0 lamports in one tx prevents Solana's rent-exemption error.
  */
 export async function sendSolMulti(
   enc: EncryptedSecret,
