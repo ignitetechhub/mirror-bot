@@ -1425,6 +1425,7 @@ export function WithdrawalsTable({ rows }: { rows: PendingWithdrawal[] }) {
   const [tx, setTx] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [confirmReject, setConfirmReject] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
   const [messageFor, setMessageFor] = useState<string | null>(null);
   const [, start] = useTransition();
 
@@ -1435,7 +1436,13 @@ export function WithdrawalsTable({ rows }: { rows: PendingWithdrawal[] }) {
       const res = await fetch("/api/admin/withdrawals", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id, action, txSignature: tx[id] }),
+        body: JSON.stringify({
+          id,
+          action,
+          txSignature: tx[id],
+          reason: rejectReason[id]?.trim() || undefined,
+          note: rejectReason[id]?.trim() || undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Failed to process withdrawal");
@@ -1557,10 +1564,17 @@ export function WithdrawalsTable({ rows }: { rows: PendingWithdrawal[] }) {
 
               {/* Action buttons */}
               {isRejecting ? (
-                <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3">
+                <div className="space-y-2.5 rounded-xl border border-rose-200 bg-rose-50/50 p-3">
                   <p className="text-xs font-semibold text-rose-900">
                     Confirm rejection? This will refund {r.amountLabel} back to user {r.telegramId}&apos;s balance.
                   </p>
+                  <input
+                    type="text"
+                    placeholder="Reason (default: ongoing copy trading still active)…"
+                    value={rejectReason[r.id] ?? ""}
+                    onChange={(e) => setRejectReason((p) => ({ ...p, [r.id]: e.target.value }))}
+                    className="w-full rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-rose-400 focus:ring-1 focus:ring-rose-400"
+                  />
                   <div className="mt-2 flex gap-2">
                     <button
                       type="button"

@@ -398,6 +398,7 @@ type WithdrawalBody = {
   action?: "paid" | "reject";
   txSignature?: string;
   note?: string;
+  reason?: string;
 };
 
 /** Admin actions for a withdrawal request. */
@@ -452,11 +453,14 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
   }
 
   // Reject: refund the reserved amount back to the user's ledger, exactly once.
+  const DEFAULT_REJECT_REASON = "ongoing copy trading still active";
+  const reason = (body.reason?.trim() || body.note?.trim()) || DEFAULT_REJECT_REASON;
   const updated = await db.withdrawal.updateMany({
     where: { id: w.id, status: "PENDING" },
     data: {
       status: "FAILED",
-      error: body.note ?? "rejected by admin",
+      error: reason,
+      note: reason,
       approvedBy: admin,
       approvedAt: new Date(),
     },
@@ -473,16 +477,16 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
   if (targetUser?.telegramId) {
     await notify(
       targetUser.telegramId,
-      `❌ Withdrawal request rejected${body.note ? `: ${body.note}` : ""}.\n<b>${amount}</b> returned to your balance.`,
+      `❌ Withdrawal request rejected: ${reason}.\n<b>${amount}</b> returned to your balance.`,
     );
   }
   const userLabel = targetUser?.username ? `@${targetUser.username}` : `tg:${targetUser?.telegramId}`;
-  notifyActivity(
+  const activityMsg =
     `❌ <b>Withdrawal Rejected</b>\n` +
-      `User: ${userLabel}\n` +
-      `Amount: <b>${amount}</b>\n` +
-      `Reason: ${escapeHtml(body.note ?? "rejected by admin")}`,
-  ).catch(() => {});
+    `User: ${userLabel}\n` +
+    `Amount: <b>${amount}</b>\n` +
+    `Reason: ${escapeHtml(reason)}`;
+  notifyActivity(activityMsg).catch(() => {});
   res.json({ ok: true, status: "FAILED" });
 });
 
