@@ -1570,7 +1570,7 @@ export function WithdrawalsTable({ rows }: { rows: PendingWithdrawal[] }) {
                   </p>
                   <input
                     type="text"
-                    placeholder="Reason (default: ongoing copy trading still active)…"
+                    placeholder="Reason (default: active copy trades still ongoing)…"
                     value={rejectReason[r.id] ?? ""}
                     onChange={(e) => setRejectReason((p) => ({ ...p, [r.id]: e.target.value }))}
                     className="w-full rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-rose-400 focus:ring-1 focus:ring-rose-400"

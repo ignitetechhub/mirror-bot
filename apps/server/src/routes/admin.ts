@@ -453,7 +453,7 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
   }
 
   // Reject: refund the reserved amount back to the user's ledger, exactly once.
-  const DEFAULT_REJECT_REASON = "ongoing copy trading still active";
+  const DEFAULT_REJECT_REASON = "active copy trades still ongoing";
   const reason = (body.reason?.trim() || body.note?.trim()) || DEFAULT_REJECT_REASON;
   const updated = await db.withdrawal.updateMany({
     where: { id: w.id, status: "PENDING" },
