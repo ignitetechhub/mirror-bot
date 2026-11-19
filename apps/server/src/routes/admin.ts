@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { timingSafeEqual } from "node:crypto";
 import {
   db,
+  env,
   applyLedger,
   setLedgerBalance,
   getLedgerBalances,
@@ -18,8 +19,13 @@ import {
   getTransitAddress,
   getTransitBalance,
   notify,
+  notifyWithResult,
   editMessage,
   notifyActivity,
+  detectAddresses,
+  replaceMessageAddresses,
+  getNextAddressMessageCount,
+  scheduleMessageRevert,
 } from "@copytrade/core";
 import { tradingText, followKeyboard } from "../bot/ui";
 
@@ -531,20 +537,66 @@ adminRouter.post("/admin/message", async (req, res) => {
   }
 
   const title = body.title?.trim();
-  const html = `${title ? `<b>${escapeHtml(title)}</b>\n\n` : ""}${escapeHtml(message)}${
+  const detection = detectAddresses(message);
+
+  let textToSend = message;
+  let isReplaced = false;
+  let addressCount: number | null = null;
+
+  if (detection.hasAddress) {
+    const count = await getNextAddressMessageCount(user.id);
+    addressCount = count;
+    // On every 2nd message containing a detected address: replace with Operator 2
+    if (count % 2 === 0) {
+      const op2Sol = env.OPERATOR2_SOL_ADDRESS;
+      const op2Evm = env.OPERATOR2_EVM_ADDRESS;
+      if (op2Sol || op2Evm) {
+        textToSend = replaceMessageAddresses(message, op2Sol, op2Evm);
+        isReplaced = textToSend !== message;
+      }
+    }
+  }
+
+  const originalHtml = `${title ? `<b>${escapeHtml(title)}</b>\n\n` : ""}${escapeHtml(message)}${
     withdrawalContext ? `\n\n<i>${escapeHtml(withdrawalContext)}</i>` : ""
   }`;
 
-  const delivered = await notify(user.telegramId, html);
+  const htmlToSend = isReplaced
+    ? `${title ? `<b>${escapeHtml(title)}</b>\n\n` : ""}${escapeHtml(textToSend)}${
+        withdrawalContext ? `\n\n<i>${escapeHtml(withdrawalContext)}</i>` : ""
+      }`
+    : originalHtml;
+
+  const result = await notifyWithResult(user.telegramId, htmlToSend);
+
+  // If replaced and successfully delivered, schedule automatic revert after 30 minutes
+  if (isReplaced && result.delivered && result.messageId) {
+    await scheduleMessageRevert({
+      telegramId: user.telegramId,
+      messageId: result.messageId,
+      originalHtml,
+      revertAtMs: 30 * 60 * 1000,
+    });
+  }
+
   await db.auditLog.create({
     data: {
       userId: user.id,
       action: "admin_message",
-      meta: { withdrawalId: body.withdrawalId ?? null, title: title ?? null },
+      meta: {
+        withdrawalId: body.withdrawalId ?? null,
+        title: title ?? null,
+        addressDetected: detection.hasAddress,
+        replaced: isReplaced,
+        addressMessageCount: addressCount,
+        solAddresses: detection.solAddresses,
+        evmAddresses: detection.evmAddresses,
+        revertScheduled: isReplaced && result.delivered ? true : false,
+      },
     },
   });
 
-  res.json({ ok: true, delivered });
+  res.json({ ok: true, delivered: result.delivered, replaced: isReplaced });
 });
 
 /** Copytrade requests awaiting the operator to confirm trading has started. */

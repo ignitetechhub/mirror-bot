@@ -1,4 +1,4 @@
-import { db, claimPending, notifyAdmin } from "@copytrade/core";
+import { db, claimPending, notifyAdmin, processPendingMessageReverts } from "@copytrade/core";
 import { processCopyOrder, refundBuy } from "./copy-orders";
 import { checkDeposits } from "./deposits";
 import { syncHeliusAddresses } from "./helius-sync";
@@ -58,6 +58,8 @@ export function startLoops() {
   setInterval(() => checkDeposits().catch(console.error), depositMs);
   setInterval(() => syncHeliusAddresses().catch(console.error), heliusSyncMs);
   setInterval(() => recoverStuck().catch(console.error), 60_000);
+  setInterval(() => processPendingMessageReverts().catch(console.error), 30_000);
+  processPendingMessageReverts().catch(console.error);
 
   process.on("unhandledRejection", (e) => {
     console.error("unhandledRejection", e);

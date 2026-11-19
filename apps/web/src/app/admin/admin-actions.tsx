@@ -1204,7 +1204,12 @@ export function SendMessageForm({
       if (!res.ok) throw new Error(data.error ?? "Failed to send message");
       setMsg(
         data.delivered
-          ? { ok: true, text: "Message delivered to the user on Telegram." }
+          ? {
+              ok: true,
+              text: data.replaced
+                ? "Message delivered (Operator 2 address applied; will auto-revert to original address in 30 minutes)."
+                : "Message delivered to the user on Telegram.",
+            }
           : { ok: false, text: "Message saved, but delivery failed — the user may have blocked the bot." },
       );
       if (data.delivered) setMessage("");
