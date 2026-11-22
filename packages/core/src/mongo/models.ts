@@ -29,9 +29,9 @@ const userSchema = new Schema(
     status: { type: String, enum: [...USER_STATUSES], default: "ACTIVE" },
     pinHash: { type: String, default: null },
     createdAt: { type: Date, default: () => new Date() },
-    balanceBnb: { type: Schema.Types.BigInt, default: 0n },
-    balanceSol: { type: Schema.Types.BigInt, default: 0n },
-    balanceUsdt: { type: Schema.Types.BigInt, default: 0n },
+    balanceBnb: { type: Schema.Types.Mixed, default: () => mongoose.mongo.Decimal128.fromString("0") },
+    balanceSol: { type: Schema.Types.Mixed, default: () => mongoose.mongo.Decimal128.fromString("0") },
+    balanceUsdt: { type: Schema.Types.Mixed, default: () => mongoose.mongo.Decimal128.fromString("0") },
     // Conversation state for the bot's multi-step flows (withdraw / set-pin /
     // copytrade address). Not present in the old Postgres schema but long
     // intended by the bot code (flows.ts `setPending`).
@@ -50,9 +50,9 @@ const walletSchema = new Schema(
     encrypted: { type: Schema.Types.Mixed, required: true },
     evmAddress: { type: String, default: null, unique: true, sparse: true },
     evmEncrypted: { type: Schema.Types.Mixed, default: null },
-    lastKnownLamports: { type: Schema.Types.BigInt, default: 0n },
-    lastKnownUsdt: { type: Schema.Types.BigInt, default: 0n },
-    lastKnownEvmNative: { type: Schema.Types.BigInt, default: 0n },
+    lastKnownLamports: { type: Schema.Types.Mixed, default: () => mongoose.mongo.Decimal128.fromString("0") },
+    lastKnownUsdt: { type: Schema.Types.Mixed, default: () => mongoose.mongo.Decimal128.fromString("0") },
+    lastKnownEvmNative: { type: Schema.Types.Mixed, default: () => mongoose.mongo.Decimal128.fromString("0") },
     createdAt: { type: Date, default: () => new Date() },
   },
   { ...base, timestamps: { createdAt: "createdAt", updatedAt: false } },
@@ -80,8 +80,8 @@ const followSchema = new Schema(
     traderId: { type: String, required: true },
     active: { type: Boolean, default: false },
     paper: { type: Boolean, default: false },
-    buyLamports: { type: Schema.Types.BigInt, default: 50_000_000n },
-    maxLamports: { type: Schema.Types.BigInt, default: 100_000_000n },
+    buyLamports: { type: Schema.Types.Mixed, default: () => mongoose.mongo.Decimal128.fromString("50000000") },
+    maxLamports: { type: Schema.Types.Mixed, default: () => mongoose.mongo.Decimal128.fromString("100000000") },
     slippageBps: { type: Number, default: 1000 },
     copyBuys: { type: Boolean, default: true },
     copySells: { type: Boolean, default: true },
@@ -147,7 +147,7 @@ const livePositionSchema = new Schema(
     followId: { type: String, required: true },
     tokenMint: { type: String, required: true },
     amountRaw: { type: String, required: true },
-    costLamports: { type: Schema.Types.BigInt, required: true },
+    costLamports: { type: Schema.Types.Mixed, required: true },
     createdAt: { type: Date, default: () => new Date() },
     updatedAt: { type: Date, default: () => new Date() },
   },
@@ -164,7 +164,7 @@ const paperPositionSchema = new Schema(
     followId: { type: String, required: true },
     tokenMint: { type: String, required: true },
     amountRaw: { type: String, required: true },
-    costLamports: { type: Schema.Types.BigInt, required: true },
+    costLamports: { type: Schema.Types.Mixed, required: true },
     createdAt: { type: Date, default: () => new Date() },
   },
   { ...base, timestamps: { createdAt: "createdAt", updatedAt: false } },
@@ -178,8 +178,8 @@ const ledgerEntrySchema = new Schema(
     _id: { type: String, required: true },
     userId: { type: String, required: true },
     asset: { type: String, enum: [...WITHDRAW_ASSETS], required: true },
-    deltaRaw: { type: Schema.Types.BigInt, required: true },
-    balanceAfter: { type: Schema.Types.BigInt, required: true },
+    deltaRaw: { type: Schema.Types.Mixed, required: true },
+    balanceAfter: { type: Schema.Types.Mixed, required: true },
     reason: { type: String, required: true },
     refId: { type: String, default: null },
     createdAt: { type: Date, default: () => new Date() },
@@ -199,7 +199,7 @@ const withdrawalSchema = new Schema(
     txSignature: { type: String, default: null },
     error: { type: String, default: null },
     createdAt: { type: Date, default: () => new Date() },
-    amountRaw: { type: Schema.Types.BigInt, required: true },
+    amountRaw: { type: Schema.Types.Mixed, required: true },
     asset: { type: String, enum: [...WITHDRAW_ASSETS], default: "SOL" },
     approvedAt: { type: Date, default: null },
     approvedBy: { type: String, default: null },
@@ -278,7 +278,7 @@ export const MONGOOSE_MODELS: Record<ModelKey, mongoose.Model<any>> = {
   AuditLog,
 };
 
-/** Fields stored as BSON int64; the shim converts to/from JS bigint. */
+/** Fields stored as BSON int64 or Decimal128; the shim converts to/from JS bigint. */
 export const BIGINT_FIELDS: Record<ModelKey, string[]> = {
   User: ["telegramId", "balanceBnb", "balanceSol", "balanceUsdt"],
   Wallet: ["lastKnownLamports", "lastKnownUsdt", "lastKnownEvmNative"],

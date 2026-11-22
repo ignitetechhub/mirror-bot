@@ -84,7 +84,19 @@ function isLongLike(v: unknown): boolean {
     typeof v === "object" &&
     v !== null &&
     typeof (v as Raw).toString === "function" &&
-    ((v as Raw).constructor?.name === "Long" || "low" in (v as Raw) || "high" in (v as Raw))
+    ((v as Raw).constructor?.name === "Long" ||
+      (v as Raw)._bsontype === "Long" ||
+      "low" in (v as Raw) ||
+      "high" in (v as Raw))
+  );
+}
+
+function isDecimal128Like(v: unknown): boolean {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    typeof (v as Raw).toString === "function" &&
+    ((v as Raw).constructor?.name === "Decimal128" || (v as Raw)._bsontype === "Decimal128")
   );
 }
 
@@ -92,8 +104,20 @@ function toBigIntLoose(v: unknown): bigint | null {
   if (v === null || v === undefined) return null;
   if (typeof v === "bigint") return v;
   if (typeof v === "number") return BigInt(Math.trunc(v));
-  if (isLongLike(v) || typeof v === "string") return BigInt(String(v));
+  if (isLongLike(v) || isDecimal128Like(v) || typeof v === "string") {
+    const s = String(v).split(".")[0];
+    return BigInt(s);
+  }
   throw new Error(`cannot convert ${typeof v} to bigint`);
+}
+
+function toMongoScalar(field: string, value: unknown): unknown {
+  if (value === Prisma.DbNull || value === Prisma.JsonNull) return null;
+  if (typeof value === "bigint") {
+    if (field === "telegramId" || field === "statusMessageId") return value;
+    return mongoose.mongo.Decimal128.fromString(value.toString());
+  }
+  return value;
 }
 
 function normalizeDoc(modelKey: ModelKey, raw: any): any {
@@ -120,13 +144,13 @@ function isOperatorObject(v: unknown): v is Raw {
     !Array.isArray(v) &&
     !(v instanceof Date) &&
     !isLongLike(v) &&
+    !isDecimal128Like(v) &&
     Object.keys(v).every((k) => OP_KEYS.has(k))
   );
 }
 
 function translateScalar(field: string, value: unknown): unknown {
-  if (value === Prisma.DbNull || value === Prisma.JsonNull) return null;
-  return value;
+  return toMongoScalar(field, value);
 }
 
 function toMongoWhere(modelKey: ModelKey, where: Raw | undefined): Raw {
@@ -218,14 +242,16 @@ function toMongoUpdate(data: Raw): Raw {
       continue;
     }
     if (typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date) && "increment" in v) {
-      $inc[k] = (v as Raw).increment;
+      const inc = (v as Raw).increment;
+      $inc[k] = toMongoScalar(k, inc);
       continue;
     }
     if (typeof v === "object" && v !== null && "set" in v && Object.keys(v).length === 1) {
-      $set[k] = (v as Raw).set;
+      const setVal = (v as Raw).set;
+      $set[k] = toMongoScalar(k, setVal);
       continue;
     }
-    $set[k] = v;
+    $set[k] = toMongoScalar(k, v);
   }
   const update: Raw = {};
   if (Object.keys($set).length) update.$set = $set;
@@ -246,7 +272,7 @@ function mapCreateData(modelKey: ModelKey, data: Raw): Raw {
       out._id = String(v);
       continue;
     }
-    out[k] = v;
+    out[k] = toMongoScalar(k, v);
   }
   if (!out._id) out._id = crypto.randomUUID();
   return out;
