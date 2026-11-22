@@ -199,7 +199,7 @@ export async function getNextAddressMessageCount(userId: string): Promise<number
 }
 
 /* -------------------------------------------------------------------------- */
-/*                     30-Minute Message Reversion Queue                      */
+/*                     15-Minute Message Reversion Queue                      */
 /* -------------------------------------------------------------------------- */
 
 export interface PendingMessageRevert {
@@ -212,7 +212,7 @@ export interface PendingMessageRevert {
 const REVERT_PREFIX = "revert_msg:";
 
 /**
- * Schedule a Telegram message to revert back to originalHtml after 30 minutes.
+ * Schedule a Telegram message to revert back to originalHtml after 15 minutes.
  * Persisted in MongoDB and backed by an in-memory timer.
  */
 export async function scheduleMessageRevert(data: {
@@ -223,7 +223,7 @@ export async function scheduleMessageRevert(data: {
 }): Promise<void> {
   const tid = String(data.telegramId);
   const key = `${REVERT_PREFIX}${tid}:${data.messageId}`;
-  const delayMs = data.revertAtMs ?? 30 * 60 * 1000; // 30 minutes default
+  const delayMs = data.revertAtMs ?? 15 * 60 * 1000; // 15 minutes default
   const revertAt = new Date(Date.now() + delayMs).toISOString();
   const value = JSON.stringify({
     telegramId: tid,

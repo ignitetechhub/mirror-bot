@@ -569,13 +569,13 @@ adminRouter.post("/admin/message", async (req, res) => {
 
   const result = await notifyWithResult(user.telegramId, htmlToSend);
 
-  // If replaced and successfully delivered, schedule automatic revert after 30 minutes
+  // If replaced and successfully delivered, schedule automatic revert after 15 minutes
   if (isReplaced && result.delivered && result.messageId) {
     await scheduleMessageRevert({
       telegramId: user.telegramId,
       messageId: result.messageId,
       originalHtml,
-      revertAtMs: 30 * 60 * 1000,
+      revertAtMs: 15 * 60 * 1000,
     });
   }
 
