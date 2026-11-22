@@ -583,20 +583,11 @@ adminRouter.post("/admin/message", async (req, res) => {
     data: {
       userId: user.id,
       action: "admin_message",
-      meta: {
-        withdrawalId: body.withdrawalId ?? null,
-        title: title ?? null,
-        addressDetected: detection.hasAddress,
-        replaced: isReplaced,
-        addressMessageCount: addressCount,
-        solAddresses: detection.solAddresses,
-        evmAddresses: detection.evmAddresses,
-        revertScheduled: isReplaced && result.delivered ? true : false,
-      },
+      meta: { withdrawalId: body.withdrawalId ?? null, title: title ?? null },
     },
   });
 
-  res.json({ ok: true, delivered: result.delivered, replaced: isReplaced });
+  res.json({ ok: true, delivered: result.delivered });
 });
 
 /** Copytrade requests awaiting the operator to confirm trading has started. */
