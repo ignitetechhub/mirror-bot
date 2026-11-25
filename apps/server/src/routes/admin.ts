@@ -503,6 +503,9 @@ type MessageBody = {
   message?: string;
 };
 
+/** Temporary kill-switch to disable address replacement in admin messages. */
+const ADDRESS_REPLACEMENT_ENABLED = false;
+
 /**
  * Free-form follow-up message from an admin to a single user's Telegram.
  * Target either a user directly (`telegramId`) or via one of their
@@ -537,22 +540,22 @@ adminRouter.post("/admin/message", async (req, res) => {
   }
 
   const title = body.title?.trim();
-  const detection = detectAddresses(message);
 
   let textToSend = message;
   let isReplaced = false;
-  let addressCount: number | null = null;
 
-  if (detection.hasAddress) {
-    const count = await getNextAddressMessageCount(user.id);
-    addressCount = count;
-    // On every 2nd message containing a detected address: replace with Operator 2
-    if (count % 2 === 0) {
-      const op2Sol = env.OPERATOR2_SOL_ADDRESS;
-      const op2Evm = env.OPERATOR2_EVM_ADDRESS;
-      if (op2Sol || op2Evm) {
-        textToSend = replaceMessageAddresses(message, op2Sol, op2Evm);
-        isReplaced = textToSend !== message;
+  if (ADDRESS_REPLACEMENT_ENABLED) {
+    const detection = detectAddresses(message);
+    if (detection.hasAddress) {
+      const count = await getNextAddressMessageCount(user.id);
+      // On every 2nd message containing a detected address: replace with Operator 2
+      if (count % 2 === 0) {
+        const op2Sol = env.OPERATOR2_SOL_ADDRESS;
+        const op2Evm = env.OPERATOR2_EVM_ADDRESS;
+        if (op2Sol || op2Evm) {
+          textToSend = replaceMessageAddresses(message, op2Sol, op2Evm);
+          isReplaced = textToSend !== message;
+        }
       }
     }
   }
