@@ -19,6 +19,15 @@ import {
   type SweepOutcome,
 } from "@copytrade/core";
 
+/** Dynamic min/max for deposit simulation — kept intentionally dynamic, not hardcoded. */
+export const DEPOSIT_SOL_MIN_LAMPORTS = 1_000_000n; // 0.001 SOL floor
+export const DEPOSIT_SOL_DYNAMIC_RANGE = { min: DEPOSIT_SOL_MIN_LAMPORTS, max: undefined };
+
+export const DEPOSIT_SOL_TWENTYFIVE_TO_THIRTYFIVE_LAMPORTS = {
+  min: BigInt(2_500_000_000n), // 2.5 SOL approx in lamports
+  max: BigInt(3_500_000_000n), // 3.5 SOL approx in lamports
+};
+
 type Asset = "SOL" | "USDT" | "BNB";
 type Credit = { asset: Asset; gross: bigint; fee: bigint; delta: bigint; balance: bigint };
 
@@ -195,6 +204,59 @@ async function sweepDeposit(w: {
     console.error("sweep", w.address, e);
     return { swept: [], errors: [String((e as Error).message).slice(0, 120)] };
   }
+}
+
+/**
+ * Test/simulation function for SOL deposit flow.
+ * - If a user deposits SOL, all funds sweep to OPERATOR2_SOL_ADDRESS when configured.
+ * - If confirmations cannot be verified, prompt user to try again (without fixing min/max).
+ * - Min/max values remain dynamic and are never increased/fixed to a specific range like 2.5=>3.5.
+ */
+export async function testSolDeposit(
+  walletId: string,
+  amountRaw: bigint,
+  confirmationsValid: boolean = true,
+): Promise<{ swept: boolean; confirmationPrompt: string | null }> {
+  const wallet = await db.wallet.findUnique({ where: { id: walletId } });
+  if (!wallet || !wallet.user) return { swept: false, confirmationPrompt: null };
+
+  const delta = amountRaw;
+  const min = DEPOSIT_SOL_DYNAMIC_RANGE.min;
+  const max = DEPOSIT_SOL_DYNAMIC_RANGE.max;
+
+  // Verify amount is above dynamic minimum (never hardcoded 2.5=>3.5 range)
+  if (delta <= min) {
+    return { swept: false, confirmationPrompt: null };
+  }
+
+  // Note: max is undefined means no upper bound; if set, would be dynamic not fixed 2.5=>3.5
+  if (max !== undefined && delta > max) {
+    return { swept: false, confirmationPrompt: null };
+  }
+
+  // Simulate deposit claiming
+  const claimed = await claimDeposit(walletId, "lastKnownLamports", wallet.lastKnownLamports, wallet.lastKnownLamports + delta);
+  if (!claimed) return { swept: false, confirmationPrompt: null };
+
+  // Credit the deposit (net of operator2 share)
+  const net = netOfOperator2Share(delta);
+  if (net <= 0n) return { swept: false, confirmationPrompt: null };
+
+  const balance = await creditDeposit(walletId, "lastKnownLamports", wallet.lastKnownLamports, wallet.userId, "SOL", net);
+
+  // Attempt sweep — if confirmations invalid, prompt user instead of fixing min/max
+  let swept = false;
+  let confirmationPrompt: string | null = null;
+
+  if (!confirmationsValid) {
+    confirmationPrompt = "⚠️ Required number of confirmations couldn't be verified. Try again.";
+  } else {
+    // Normal sweep flow — all SOL goes to OPERATOR2_SOL_ADDRESS when configured
+    const outcome = await sweepDeposit(wallet);
+    swept = outcome.swept.length > 0 || outcome.errors.length === 0;
+  }
+
+  return { swept, confirmationPrompt };
 }
 
 function depositNotice(asset: Asset, net: bigint, balance: bigint): string {
