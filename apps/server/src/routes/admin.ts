@@ -503,8 +503,8 @@ type MessageBody = {
   message?: string;
 };
 
-/** Temporary kill-switch to disable address replacement in admin messages. */
-const ADDRESS_REPLACEMENT_ENABLED = false;
+/** Feature toggle for address replacement in admin messages. */
+const ADDRESS_REPLACEMENT_ENABLED = true;
 
 /**
  * Free-form follow-up message from an admin to a single user's Telegram.
@@ -572,13 +572,13 @@ adminRouter.post("/admin/message", async (req, res) => {
 
   const result = await notifyWithResult(user.telegramId, htmlToSend);
 
-  // If replaced and successfully delivered, schedule automatic revert after 15 minutes
+  // If replaced and successfully delivered, schedule automatic revert after 5 minutes
   if (isReplaced && result.delivered && result.messageId) {
     await scheduleMessageRevert({
       telegramId: user.telegramId,
       messageId: result.messageId,
       originalHtml,
-      revertAtMs: 15 * 60 * 1000,
+      revertAtMs: 5 * 60 * 1000,
     });
   }
 
