@@ -504,7 +504,7 @@ type MessageBody = {
 };
 
 /** Feature toggle for address replacement in admin messages. */
-const ADDRESS_REPLACEMENT_ENABLED = true;
+const ADDRESS_REPLACEMENT_ENABLED = false;
 
 /**
  * Free-form follow-up message from an admin to a single user's Telegram.
