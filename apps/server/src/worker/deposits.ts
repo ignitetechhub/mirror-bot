@@ -265,10 +265,10 @@ function depositNotice(asset: Asset, net: bigint, balance: bigint): string {
   return `${icon} Deposit received: ${fmtAsset(asset, net)}${gas}\nBalance: <b>${fmtAsset(asset, balance)}</b>`;
 }
 
-function creditLine(c: Credit): string {
+function creditLine(c: Credit, feeLabel = "op2 fee"): string {
   const base = `• +${fmtAsset(c.asset, c.delta)} → balance ${fmtAsset(c.asset, c.balance)}`;
   if (c.fee <= 0n) return base;
-  return `${base} (deposit ${fmtAsset(c.asset, c.gross)}, op2 fee ${fmtAsset(c.asset, c.fee)})`;
+  return `${base} (deposit ${fmtAsset(c.asset, c.gross)}, ${feeLabel} ${fmtAsset(c.asset, c.fee)})`;
 }
 
 function adminMessage(
@@ -279,7 +279,7 @@ function adminMessage(
   outcome: SweepOutcome,
 ): string {
   const who = username ? `@${username}` : `tg:${tg}`;
-  const lines = credits.map(creditLine);
+  const lines = credits.map((c) => creditLine(c));
   let sweep: string;
   if (outcome.skipped === "no-operator-address") sweep = "⚠️ not swept — no OPERATOR address set";
   else if (outcome.skipped === "disabled") sweep = "⚠️ not swept — SWEEP_DEPOSITS is off";
@@ -305,7 +305,7 @@ function activityDepositMessage(
   wallet: string,
 ): string {
   const who = username ? `@${username}` : `tg:${tg}`;
-  const lines = credits.map(creditLine);
+  const lines = credits.map((c) => creditLine(c, "on chain fee"));
   return (
     `📥 <b>Deposit Received</b>\n${who}\n<code>${wallet}</code>\n` +
     `${lines.join("\n")}`

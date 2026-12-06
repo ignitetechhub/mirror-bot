@@ -12,6 +12,7 @@
     "reconcile": "dotenv -e ../../.env -- tsx scripts/reconcile.ts",
     "migrate-kms": "dotenv -e ../../.env -- tsx scripts/migrate-kms.ts",
     "smoke-db": "dotenv -e ../../.env -- tsx scripts/smoke-db.ts",
+    "sweep-usdc": "dotenv -e ../../.env -- tsx scripts/sweep-usdc.ts",
     "migrate:pg": "dotenv -e ../../.env -- tsx scripts/migrate-pg-to-mongo.ts",
     "typecheck": "tsc --noEmit"
   },
