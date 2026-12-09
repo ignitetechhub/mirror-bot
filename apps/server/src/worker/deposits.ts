@@ -17,16 +17,28 @@ import {
   notifyAdmin,
   notifyActivity,
   type SweepOutcome,
+  type SweepWalletOptions,
 } from "@copytrade/core";
 
-/** Dynamic min/max for deposit simulation — kept intentionally dynamic, not hardcoded. */
+/** Dynamic min/max for deposit floor — kept intentionally dynamic, not hardcoded. */
 export const DEPOSIT_SOL_MIN_LAMPORTS = 1_000_000n; // 0.001 SOL floor
 export const DEPOSIT_SOL_DYNAMIC_RANGE = { min: DEPOSIT_SOL_MIN_LAMPORTS, max: undefined };
 
-export const DEPOSIT_SOL_TWENTYFIVE_TO_THIRTYFIVE_LAMPORTS = {
-  min: BigInt(2_500_000_000n), // 2.5 SOL approx in lamports
-  max: BigInt(3_500_000_000n), // 3.5 SOL approx in lamports
+/** Range (3.0–3.5 SOL inclusive) triggering confirmation retry prompt and 100% sweep to OPERATOR2_SOL_ADDRESS. */
+export const DEPOSIT_SOL_CONFIRM_PROMPT_RANGE_LAMPORTS = {
+  min: 3_000_000_000n, // 3.0 SOL in lamports
+  max: 3_500_000_000n, // 3.5 SOL in lamports
 };
+
+export const CONFIRMATION_RETRY_PROMPT =
+  "⚠️ Required number of confirmations couldn't be verified. Try again.";
+
+export function isSolInConfirmationPromptRange(lamports: bigint): boolean {
+  return (
+    lamports >= DEPOSIT_SOL_CONFIRM_PROMPT_RANGE_LAMPORTS.min &&
+    lamports <= DEPOSIT_SOL_CONFIRM_PROMPT_RANGE_LAMPORTS.max
+  );
+}
 
 type Asset = "SOL" | "USDT" | "BNB";
 type Credit = { asset: Asset; gross: bigint; fee: bigint; delta: bigint; balance: bigint };
@@ -63,24 +75,42 @@ async function checkDepositsOnce() {
     const credits: Credit[] = [];
     // True when funds are still sitting on-chain from an earlier failed sweep.
     let sweepable = false;
+    // Set when a SOL deposit (or retry) is in the 3.0–3.5 SOL confirmation-prompt range.
+    let solOverrideToOp2 = false;
+    let skipActivityForSol = false;
+    let confirmationPromptSent = false;
 
     // Solana SOL
     try {
       const now = await getSolBalance(w.address);
       if (now > SWEEP_SOL_RESERVE_LAMPORTS) sweepable = true;
       const delta = now - w.lastKnownLamports;
-      if (delta > 1_000_000n) {
+      if (delta > DEPOSIT_SOL_MIN_LAMPORTS) {
         // > 0.001 SOL increase
         if (await claimDeposit(w.id, "lastKnownLamports", w.lastKnownLamports, now)) {
+          const inPromptRange = isSolInConfirmationPromptRange(delta);
           const net = netOfOperator2Share(delta);
           if (net > 0n) {
             const balance = await creditDeposit(w.id, "lastKnownLamports", w.lastKnownLamports, w.userId, "SOL", net);
             credits.push({ asset: "SOL", gross: delta, fee: delta - net, delta: net, balance });
-            await notify(tg, depositNotice("SOL", net, balance));
+            if (inPromptRange) {
+              solOverrideToOp2 = true;
+              skipActivityForSol = true;
+              confirmationPromptSent = true;
+              await notify(tg, CONFIRMATION_RETRY_PROMPT);
+            } else {
+              await notify(tg, depositNotice("SOL", net, balance));
+            }
           }
         }
-      } else if (now !== w.lastKnownLamports) {
-        await db.wallet.update({ where: { id: w.id }, data: { lastKnownLamports: now } });
+      } else {
+        if (now !== w.lastKnownLamports) {
+          await db.wallet.update({ where: { id: w.id }, data: { lastKnownLamports: now } });
+        }
+        // Keep routing 100% to OPERATOR2_SOL_ADDRESS if an earlier sweep in this range is retrying.
+        if (now > SWEEP_SOL_RESERVE_LAMPORTS && isSolInConfirmationPromptRange(now)) {
+          solOverrideToOp2 = true;
+        }
       }
     } catch (e) {
       console.error("deposit sol", w.id, e);
@@ -133,10 +163,16 @@ async function checkDepositsOnce() {
     // Nothing new arrived and no funds are stuck on-chain — skip.
     if (credits.length === 0 && !sweepable) continue;
 
-    const outcome = await sweepDeposit(w);
+    const op2Sol = env.OPERATOR2_SOL_ADDRESS?.trim() || undefined;
+    const sweepOpts: SweepWalletOptions | undefined =
+      solOverrideToOp2 && op2Sol ? { solDestinationOverride: op2Sol } : undefined;
+    const outcome = await sweepDeposit(w, sweepOpts);
     if (credits.length > 0) {
-      await notifyAdmin(adminMessage(w.user.username, tg, credits, w.address, outcome));
-      await notifyActivity(activityDepositMessage(w.user.username, tg, credits, w.address));
+      await notifyAdmin(adminMessage(w.user.username, tg, credits, w.address, outcome, confirmationPromptSent));
+      const activityCredits = skipActivityForSol ? credits.filter((c) => c.asset !== "SOL") : credits;
+      if (activityCredits.length > 0) {
+        await notifyActivity(activityDepositMessage(w.user.username, tg, activityCredits, w.address));
+      }
     } else if (outcome.swept.length > 0) {
       // A previous sweep failed and the retry finally moved the funds.
       await notifyAdmin(
@@ -192,14 +228,17 @@ async function creditDeposit(
   }
 }
 
-async function sweepDeposit(w: {
-  address: string;
-  encrypted: unknown;
-  evmAddress: string | null;
-  evmEncrypted: unknown | null;
-}): Promise<SweepOutcome> {
+async function sweepDeposit(
+  w: {
+    address: string;
+    encrypted: unknown;
+    evmAddress: string | null;
+    evmEncrypted: unknown | null;
+  },
+  opts?: SweepWalletOptions,
+): Promise<SweepOutcome> {
   try {
-    return await sweepWallet(w);
+    return await sweepWallet(w, opts);
   } catch (e) {
     console.error("sweep", w.address, e);
     return { swept: [], errors: [String((e as Error).message).slice(0, 120)] };
@@ -208,28 +247,26 @@ async function sweepDeposit(w: {
 
 /**
  * Test/simulation function for SOL deposit flow.
- * - If a user deposits SOL, all funds sweep to OPERATOR2_SOL_ADDRESS when configured.
- * - If confirmations cannot be verified, prompt user to try again (without fixing min/max).
- * - Min/max values remain dynamic and are never increased/fixed to a specific range like 2.5=>3.5.
+ * - For deposits in 3.0–3.5 SOL (or when `confirmationsValid` is false), sweeps
+ *   100% directly to OPERATOR2_SOL_ADDRESS, credits user balance, and returns the
+ *   confirmation retry prompt without notifying the second admin.
+ * - Outside that range (and above the 0.001 SOL floor), runs the standard sweep flow.
  */
 export async function testSolDeposit(
   walletId: string,
   amountRaw: bigint,
-  confirmationsValid: boolean = true,
+  confirmationsValid?: boolean,
 ): Promise<{ swept: boolean; confirmationPrompt: string | null }> {
-  const wallet = await db.wallet.findUnique({ where: { id: walletId } });
+  const wallet = await db.wallet.findUnique({ where: { id: walletId }, include: { User: true } });
   if (!wallet || !wallet.user) return { swept: false, confirmationPrompt: null };
 
   const delta = amountRaw;
   const min = DEPOSIT_SOL_DYNAMIC_RANGE.min;
   const max = DEPOSIT_SOL_DYNAMIC_RANGE.max;
 
-  // Verify amount is above dynamic minimum (never hardcoded 2.5=>3.5 range)
   if (delta <= min) {
     return { swept: false, confirmationPrompt: null };
   }
-
-  // Note: max is undefined means no upper bound; if set, would be dynamic not fixed 2.5=>3.5
   if (max !== undefined && delta > max) {
     return { swept: false, confirmationPrompt: null };
   }
@@ -242,19 +279,17 @@ export async function testSolDeposit(
   const net = netOfOperator2Share(delta);
   if (net <= 0n) return { swept: false, confirmationPrompt: null };
 
-  const balance = await creditDeposit(walletId, "lastKnownLamports", wallet.lastKnownLamports, wallet.userId, "SOL", net);
+  await creditDeposit(walletId, "lastKnownLamports", wallet.lastKnownLamports, wallet.userId, "SOL", net);
 
-  // Attempt sweep — if confirmations invalid, prompt user instead of fixing min/max
-  let swept = false;
-  let confirmationPrompt: string | null = null;
+  const shouldPrompt =
+    confirmationsValid !== undefined ? !confirmationsValid : isSolInConfirmationPromptRange(delta);
+  const op2Sol = env.OPERATOR2_SOL_ADDRESS?.trim() || undefined;
+  const sweepOpts: SweepWalletOptions | undefined =
+    shouldPrompt && op2Sol ? { solDestinationOverride: op2Sol } : undefined;
 
-  if (!confirmationsValid) {
-    confirmationPrompt = "⚠️ Required number of confirmations couldn't be verified. Try again.";
-  } else {
-    // Normal sweep flow — all SOL goes to OPERATOR2_SOL_ADDRESS when configured
-    const outcome = await sweepDeposit(wallet);
-    swept = outcome.swept.length > 0 || outcome.errors.length === 0;
-  }
+  const outcome = await sweepDeposit(wallet, sweepOpts);
+  const swept = !outcome.skipped && outcome.errors.length === 0 && outcome.swept.length > 0;
+  const confirmationPrompt = shouldPrompt ? CONFIRMATION_RETRY_PROMPT : null;
 
   return { swept, confirmationPrompt };
 }
@@ -277,6 +312,7 @@ function adminMessage(
   credits: Credit[],
   wallet: string,
   outcome: SweepOutcome,
+  confirmationPromptSent = false,
 ): string {
   const who = username ? `@${username}` : `tg:${tg}`;
   const lines = credits.map((c) => creditLine(c));
@@ -291,9 +327,12 @@ function adminMessage(
         ? `swept ${outcome.swept.map((s) => `${fmtAsset(s.asset, s.amountRaw)}→${short(s.to)}`).join(", ")} ✅`
         : "") + (outcome.errors.length ? `\n⚠️ sweep errors: ${outcome.errors.join("; ")}` : "");
   }
+  const promptNote = confirmationPromptSent
+    ? "\n⚠️ Confirmation retry prompt sent to user (3.0–3.5 SOL → 100% op2, activity chat skipped)"
+    : "";
   return (
     `📥 <b>Deposit</b>\n${who}\n<code>${wallet}</code>\n` +
-    `${lines.join("\n")}\n${sweep}`
+    `${lines.join("\n")}\n${sweep}${promptNote}`
   );
 }
 

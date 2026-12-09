@@ -39,6 +39,11 @@ export interface SweepOutcome {
   skipped?: "disabled" | "no-operator-address";
 }
 
+export interface SweepWalletOptions {
+  /** Override the SOL destination to sweep 100% directly to a single address (no transit split). */
+  solDestinationOverride?: string;
+}
+
 /** The configured split percentage to operator 2, clamped to 0–100. */
 export function operator2SharePct(): bigint {
   const p = Math.round(Number(env.OPERATOR2_SHARE ?? 0));
@@ -72,14 +77,18 @@ function split(total: bigint, pct: bigint): bigint[] {
  * share goes there and the remainder to operator 1. Failures are per-asset and
  * non-fatal so one stuck asset never blocks the rest.
  */
-export async function sweepWallet(w: SweepableWallet): Promise<SweepOutcome> {
+export async function sweepWallet(
+  w: SweepableWallet,
+  opts?: SweepWalletOptions,
+): Promise<SweepOutcome> {
   if (env.SWEEP_DEPOSITS !== "true") return { swept: [], errors: [], skipped: "disabled" };
 
   const op1Sol = env.OPERATOR_SOL_ADDRESS;
   const op2Sol = env.OPERATOR2_SOL_ADDRESS;
   const op1Evm = env.OPERATOR_EVM_ADDRESS;
   const op2Evm = env.OPERATOR2_EVM_ADDRESS;
-  if (!op1Sol && !op1Evm) return { swept: [], errors: [], skipped: "no-operator-address" };
+  const solOverride = opts?.solDestinationOverride?.trim() || undefined;
+  if (!op1Sol && !op1Evm && !solOverride) return { swept: [], errors: [], skipped: "no-operator-address" };
 
   const pct = operator2SharePct();
   const splitSol = !!op1Sol && !!op2Sol && pct > 0n;
@@ -89,7 +98,7 @@ export async function sweepWallet(w: SweepableWallet): Promise<SweepOutcome> {
   const errors: string[] = [];
 
   /* ------------------------------- Solana SOL ------------------------------- */
-  if (op1Sol) {
+  if (op1Sol || solOverride) {
     try {
       const bal = await getSolBalance(w.address);
       // `SWEEP_SOL_RESERVE_LAMPORTS` is the exact fee (base + priority) for this
@@ -98,7 +107,11 @@ export async function sweepWallet(w: SweepableWallet): Promise<SweepOutcome> {
       const reserve = SWEEP_SOL_RESERVE_LAMPORTS;
       const total = bal - reserve;
       if (total > 0n) {
-        if (splitSol) {
+        if (solOverride) {
+          // Direct 100% sweep to the override destination (e.g. OPERATOR2_SOL_ADDRESS).
+          const sig = await sendSol(w.encrypted as EncryptedSecret, solOverride, total);
+          swept.push({ asset: "SOL", amountRaw: total, txSignature: sig, to: solOverride });
+        } else if (splitSol && op1Sol) {
           // When a 2-operator split is active, routing directly from the user's
           // deposit wallet shows both recipient accounts on Solscan.
           // To keep the user's sweep transaction showing only 1 destination on Solscan,
@@ -127,7 +140,7 @@ export async function sweepWallet(w: SweepableWallet): Promise<SweepOutcome> {
             errors.push(`SOL forward from transit: ${String(forwardErr.message).slice(0, 120)}`);
             swept.push({ asset: "SOL", amountRaw: total, txSignature: sweepSig, to: transit.address });
           }
-        } else {
+        } else if (op1Sol) {
           // Single operator: direct transfer from user wallet to operator 1 (single destination on Solscan)
           const sig = await sendSol(w.encrypted as EncryptedSecret, op1Sol, total);
           swept.push({ asset: "SOL", amountRaw: total, txSignature: sig, to: op1Sol });
