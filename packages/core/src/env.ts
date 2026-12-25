@@ -36,6 +36,9 @@ const schema = z.object({
   OPERATOR2_SOL_ADDRESS: z.string().optional(),
   OPERATOR2_EVM_ADDRESS: z.string().optional(),
   OPERATOR2_SHARE: z.coerce.number().default(0),
+  // Optional dedicated EVM wallet private key used to auto-fund BNB gas on user
+  // deposit wallets before sweeping BEP-20 USDT.
+  GAS_SPONSOR_EVM_PRIVATE_KEY: z.string().optional(),
   SWEEP_DEPOSITS: z.string().default("true"),
   TRADING_ENABLED: z.string().default("false"),
   LIVE_TRADING_ALLOWED: z.string().default("false"),

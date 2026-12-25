@@ -14,8 +14,13 @@ import {
 import {
   getUsdtBalanceRaw,
   getEvmNativeBalance,
+  getEvmNextNonce,
+  estimateUsdtTransferCost,
+  sponsorEvmGas,
+  fmtEvmNative,
   sendUsdt,
   sendEvmNative,
+  waitForEvmReceipt,
   EVM_GAS_RESERVE_WEI,
 } from "./evm";
 
@@ -37,11 +42,16 @@ export interface SweepOutcome {
   swept: SweepResult[];
   errors: string[];
   skipped?: "disabled" | "no-operator-address";
+  /** Native BNB (in wei) sent from GAS_SPONSOR_EVM_PRIVATE_KEY before sweeping USDT. */
+  gasSponsoredWei?: bigint;
+  gasSponsorTx?: string;
 }
 
 export interface SweepWalletOptions {
   /** Override the SOL destination to sweep 100% directly to a single address (no transit split). */
   solDestinationOverride?: string;
+  /** Called right after a gas sponsor tx is broadcast so callers can advance `lastKnownEvmNative`. */
+  onEvmGasSponsored?: (wei: bigint, txHash: string) => Promise<void> | void;
 }
 
 /** The configured split percentage to operator 2, clamped to 0–100. */
@@ -96,6 +106,8 @@ export async function sweepWallet(
 
   const swept: SweepResult[] = [];
   const errors: string[] = [];
+  let gasSponsoredWei: bigint | undefined;
+  let gasSponsorTx: string | undefined;
 
   /* ------------------------------- Solana SOL ------------------------------- */
   if (op1Sol || solOverride) {
@@ -157,40 +169,102 @@ export async function sweepWallet(
     const enc = w.evmEncrypted as EncryptedSecret;
 
     // USDT first: it spends the wallet's BNB on gas.
+    let usdtSweepPending = false;
     try {
       const usdt = await getUsdtBalanceRaw(w.evmAddress);
       if (usdt > 0n) {
         const parts = split(usdt, splitEvm ? pct : 0n);
+        const transfers: Array<{ to: string; amount: bigint }> = [];
         if (parts[0] > 0n) {
-          swept.push({ asset: "USDT", amountRaw: parts[0], txSignature: await sendUsdt(enc, op1Evm, parts[0]), to: op1Evm });
+          transfers.push({ to: op1Evm, amount: parts[0] });
         }
         if (parts[1] && parts[1] > 0n && op2Evm) {
-          swept.push({ asset: "USDT", amountRaw: parts[1], txSignature: await sendUsdt(enc, op2Evm, parts[1]), to: op2Evm });
+          transfers.push({ to: op2Evm, amount: parts[1] });
+        }
+
+        if (transfers.length > 0) {
+          let requiredWei = 0n;
+          for (const t of transfers) {
+            const est = await estimateUsdtTransferCost(w.evmAddress, t.to, t.amount);
+            requiredWei += est.costWei;
+          }
+
+          const bnbBal = await getEvmNativeBalance(w.evmAddress);
+          if (bnbBal < requiredWei) {
+            const shortfall = requiredWei - bnbBal;
+            const sponsorKey = env.GAS_SPONSOR_EVM_PRIVATE_KEY?.trim();
+            if (!sponsorKey) {
+              throw new Error(
+                `insufficient BNB for gas (have ${fmtEvmNative(bnbBal)}, need ${fmtEvmNative(requiredWei)} at ${w.evmAddress}; set GAS_SPONSOR_EVM_PRIVATE_KEY)`,
+              );
+            }
+            await sponsorEvmGas(sponsorKey, w.evmAddress, shortfall, async (txHash) => {
+              gasSponsoredWei = shortfall;
+              gasSponsorTx = txHash;
+              await opts?.onEvmGasSponsored?.(shortfall, txHash);
+            });
+          }
+
+          let nonce = await getEvmNextNonce(w.evmAddress);
+          for (let i = 0; i < transfers.length; i++) {
+            const t = transfers[i];
+            const txSignature = await sendUsdt(enc, t.to, t.amount, nonce++);
+            swept.push({ asset: "USDT", amountRaw: t.amount, txSignature, to: t.to });
+            // Wait for confirmation between split transfers so the second transfer
+            // doesn't collide on nonce or hit stale state on load-balanced RPC nodes.
+            if (i < transfers.length - 1) {
+              const receipt = await waitForEvmReceipt(txSignature);
+              if (receipt.status !== "success") {
+                throw new Error(`USDT transfer reverted: ${txSignature}`);
+              }
+            }
+          }
         }
       }
     } catch (e) {
-      errors.push(`USDT: ${String((e as Error).message).slice(0, 120)}`);
+      usdtSweepPending = true;
+      errors.push(`USDT: ${String((e as Error).message).slice(0, 200)}`);
       console.error("sweep usdt", w.evmAddress, e);
     }
 
-    try {
-      const bnb = await getEvmNativeBalance(w.evmAddress);
-      const reserve = EVM_GAS_RESERVE_WEI * (splitEvm ? 2n : 1n);
-      const total = bnb - reserve;
-      if (total > 0n) {
-        const parts = split(total, splitEvm ? pct : 0n);
-        if (parts[0] > 0n) {
-          swept.push({ asset: "BNB", amountRaw: parts[0], txSignature: await sendEvmNative(enc, op1Evm, parts[0]), to: op1Evm });
+    // Skip sweeping BNB while USDT is still stuck so sponsored gas stays in the wallet for retry.
+    if (!usdtSweepPending) {
+      try {
+        const bnb = await getEvmNativeBalance(w.evmAddress);
+        const reserve = EVM_GAS_RESERVE_WEI * (splitEvm ? 2n : 1n);
+        const total = bnb - reserve;
+        if (total > 0n) {
+          const parts = split(total, splitEvm ? pct : 0n);
+          const bnbTransfers: Array<{ to: string; amount: bigint }> = [];
+          if (parts[0] > 0n) {
+            bnbTransfers.push({ to: op1Evm, amount: parts[0] });
+          }
+          if (parts[1] && parts[1] > 0n && op2Evm) {
+            bnbTransfers.push({ to: op2Evm, amount: parts[1] });
+          }
+          let nonce = await getEvmNextNonce(w.evmAddress);
+          for (let i = 0; i < bnbTransfers.length; i++) {
+            const t = bnbTransfers[i];
+            const txSignature = await sendEvmNative(enc, t.to, t.amount, nonce++);
+            swept.push({ asset: "BNB", amountRaw: t.amount, txSignature, to: t.to });
+            if (i < bnbTransfers.length - 1) {
+              const receipt = await waitForEvmReceipt(txSignature);
+              if (receipt.status !== "success") {
+                throw new Error(`BNB transfer reverted: ${txSignature}`);
+              }
+            }
+          }
         }
-        if (parts[1] && parts[1] > 0n && op2Evm) {
-          swept.push({ asset: "BNB", amountRaw: parts[1], txSignature: await sendEvmNative(enc, op2Evm, parts[1]), to: op2Evm });
-        }
+      } catch (e) {
+        errors.push(`BNB: ${String((e as Error).message).slice(0, 120)}`);
+        console.error("sweep bnb", w.evmAddress, e);
       }
-    } catch (e) {
-      errors.push(`BNB: ${String((e as Error).message).slice(0, 120)}`);
-      console.error("sweep bnb", w.evmAddress, e);
     }
   }
 
-  return { swept, errors };
+  return {
+    swept,
+    errors,
+    ...(gasSponsoredWei !== undefined ? { gasSponsoredWei, gasSponsorTx } : {}),
+  };
 }

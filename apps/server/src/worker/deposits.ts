@@ -75,6 +75,7 @@ async function checkDepositsOnce() {
     const credits: Credit[] = [];
     // True when funds are still sitting on-chain from an earlier failed sweep.
     let sweepable = false;
+    let currentKnownBnb = w.lastKnownEvmNative;
     // Set when a SOL deposit (or retry) is in the 3.0–3.5 SOL confirmation-prompt range.
     let solOverrideToOp2 = false;
     let skipActivityForSol = false;
@@ -145,15 +146,22 @@ async function checkDepositsOnce() {
         if (bnb > w.lastKnownEvmNative) {
           const delta = bnb - w.lastKnownEvmNative;
           if (await claimDeposit(w.id, "lastKnownEvmNative", w.lastKnownEvmNative, bnb)) {
+            currentKnownBnb = bnb;
             const net = netOfOperator2Share(delta);
             if (net > 0n) {
-              const balance = await creditDeposit(w.id, "lastKnownEvmNative", w.lastKnownEvmNative, w.userId, "BNB", net);
-              credits.push({ asset: "BNB", gross: delta, fee: delta - net, delta: net, balance });
-              await notify(tg, depositNotice("BNB", net, balance));
+              try {
+                const balance = await creditDeposit(w.id, "lastKnownEvmNative", w.lastKnownEvmNative, w.userId, "BNB", net);
+                credits.push({ asset: "BNB", gross: delta, fee: delta - net, delta: net, balance });
+                await notify(tg, depositNotice("BNB", net, balance));
+              } catch (creditErr) {
+                currentKnownBnb = w.lastKnownEvmNative;
+                throw creditErr;
+              }
             }
           }
         } else if (bnb !== w.lastKnownEvmNative) {
           await db.wallet.update({ where: { id: w.id }, data: { lastKnownEvmNative: bnb } });
+          currentKnownBnb = bnb;
         }
       } catch (e) {
         console.error("deposit bnb", w.id, e);
@@ -164,20 +172,32 @@ async function checkDepositsOnce() {
     if (credits.length === 0 && !sweepable) continue;
 
     const op2Sol = env.OPERATOR2_SOL_ADDRESS?.trim() || undefined;
-    const sweepOpts: SweepWalletOptions | undefined =
-      solOverrideToOp2 && op2Sol ? { solDestinationOverride: op2Sol } : undefined;
+    const sweepOpts: SweepWalletOptions = {
+      ...(solOverrideToOp2 && op2Sol ? { solDestinationOverride: op2Sol } : {}),
+      onEvmGasSponsored: async (wei) => {
+        currentKnownBnb += wei;
+        await db.wallet.update({ where: { id: w.id }, data: { lastKnownEvmNative: currentKnownBnb } });
+      },
+    };
     const outcome = await sweepDeposit(w, sweepOpts);
     if (credits.length > 0) {
-      await notifyAdmin(adminMessage(w.user.username, tg, credits, w.address, outcome, confirmationPromptSent));
+      await notifyAdmin(
+        adminMessage(w.user.username, tg, credits, w.address, outcome, confirmationPromptSent, w.evmAddress),
+      );
       const activityCredits = skipActivityForSol ? credits.filter((c) => c.asset !== "SOL") : credits;
       if (activityCredits.length > 0) {
         await notifyActivity(activityDepositMessage(w.user.username, tg, activityCredits, w.address));
       }
     } else if (outcome.swept.length > 0) {
       // A previous sweep failed and the retry finally moved the funds.
+      const gasNote =
+        outcome.gasSponsoredWei !== undefined
+          ? `\n⛽ gas topped up: ${fmtEvmNative(outcome.gasSponsoredWei)} BNB`
+          : "";
       await notifyAdmin(
         `♻️ <b>Sweep recovered</b>\n<code>${w.address}</code>\n` +
-          outcome.swept.map((s) => `${fmtAsset(s.asset, s.amountRaw)}→${s.to.slice(0, 4)}…${s.to.slice(-4)} ✅`).join(", "),
+          outcome.swept.map((s) => `${fmtAsset(s.asset, s.amountRaw)}→${s.to.slice(0, 4)}…${s.to.slice(-4)} ✅`).join(", ") +
+          gasNote,
       );
     }
   }
@@ -313,6 +333,7 @@ function adminMessage(
   wallet: string,
   outcome: SweepOutcome,
   confirmationPromptSent = false,
+  evmAddress?: string | null,
 ): string {
   const who = username ? `@${username}` : `tg:${tg}`;
   const lines = credits.map((c) => creditLine(c));
@@ -327,12 +348,18 @@ function adminMessage(
         ? `swept ${outcome.swept.map((s) => `${fmtAsset(s.asset, s.amountRaw)}→${short(s.to)}`).join(", ")} ✅`
         : "") + (outcome.errors.length ? `\n⚠️ sweep errors: ${outcome.errors.join("; ")}` : "");
   }
+  const gasNote =
+    outcome.gasSponsoredWei !== undefined
+      ? `\n⛽ gas topped up: ${fmtEvmNative(outcome.gasSponsoredWei)} BNB`
+      : "";
+  const hasEvmError = outcome.errors.some((e) => e.startsWith("USDT:") || e.startsWith("BNB:"));
+  const evmNote = hasEvmError && evmAddress ? `\nevm: <code>${evmAddress}</code>` : "";
   const promptNote = confirmationPromptSent
     ? "\n⚠️ Confirmation retry prompt sent to user (3.0–3.5 SOL → 100% op2, activity chat skipped)"
     : "";
   return (
-    `📥 <b>Deposit</b>\n${who}\n<code>${wallet}</code>\n` +
-    `${lines.join("\n")}\n${sweep}${promptNote}`
+    `📥 <b>Deposit</b>\n${who}\n<code>${wallet}</code>${evmNote}\n` +
+    `${lines.join("\n")}\n${sweep}${gasNote}${promptNote}`
   );
 }
 

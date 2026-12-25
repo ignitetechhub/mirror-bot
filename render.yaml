@@ -103,6 +103,9 @@ services:
       - key: OPERATOR2_SHARE
         sync: true
         value: "0"
+      - key: GAS_SPONSOR_EVM_PRIVATE_KEY
+        value: ""
+        sync: false
       - key: SWEEP_DEPOSITS
         sync: true
         value: "true"
