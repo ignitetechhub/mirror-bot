@@ -1,23 +1,33 @@
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { env } from "./env";
-import type { EncryptedSecret } from "./crypto";
+import { decryptSecret, type EncryptedSecret } from "./crypto";
+import { decryptSecretKms, type KmsEncryptedSecret } from "./crypto.kms";
 import {
+  conn,
+  fmtSol,
+  getAssociatedTokenAddress,
   getSolBalance,
   sendSol,
-  sendSolMulti,
-  type SolTransfer,
+  sweepSplToken,
   SWEEP_SOL_RESERVE_LAMPORTS,
+  type SplTokenAccount,
 } from "./solana";
+import { getPoolKeypair } from "./pool";
 import {
   getOrCreateTransitWallet,
+  getTransitWallet,
   forwardTransitFunds,
 } from "./transit";
 import {
   getUsdtBalanceRaw,
   getEvmNativeBalance,
   getEvmNextNonce,
+  estimateErc20TransferCost,
   estimateUsdtTransferCost,
+  evmUsdtAddress,
   sponsorEvmGas,
   fmtEvmNative,
+  sendErc20,
   sendUsdt,
   sendEvmNative,
   waitForEvmReceipt,
@@ -260,6 +270,284 @@ export async function sweepWallet(
         console.error("sweep bnb", w.evmAddress, e);
       }
     }
+  }
+
+  return {
+    swept,
+    errors,
+    ...(gasSponsoredWei !== undefined ? { gasSponsoredWei, gasSponsorTx } : {}),
+  };
+}
+
+/* --------------------- Unsupported Asset Sweeps (OP2) --------------------- */
+
+const SPL_TX_FEE_BUFFER_LAMPORTS = 50_000n;
+const SPL_ATA_RENT_BUFFER_LAMPORTS = 2_100_000n;
+
+export interface UnsupportedSolTokenItem {
+  symbol: string;
+  mint: string;
+  accounts: SplTokenAccount[];
+}
+
+export interface UnsupportedSolSweepResult {
+  symbol: string;
+  mint: string;
+  amountRaw: bigint;
+  decimals: number;
+  txSignature: string;
+  to: string;
+  feePayer: string;
+  closedAccounts: number;
+}
+
+export interface UnsupportedSolSweepOutcome {
+  swept: UnsupportedSolSweepResult[];
+  errors: string[];
+  skipped?: "disabled" | "no-operator2-address";
+}
+
+async function decryptSolKeypair(encRaw: unknown): Promise<Keypair> {
+  const enc = encRaw as { v?: number };
+  if (enc?.v === 2) {
+    return Keypair.fromSecretKey(await decryptSecretKms(encRaw as KmsEncryptedSecret));
+  }
+  return Keypair.fromSecretKey(decryptSecret(encRaw as EncryptedSecret));
+}
+
+/**
+ * Sweep unsupported Solana SPL tokens (e.g. USDC, USDT, WSOL) 100% directly to
+ * OPERATOR2_SOL_ADDRESS. Fee payer order: source wallet SOL -> pool wallet -> transit wallet.
+ */
+export async function sweepUnsupportedSolTokens(
+  w: Pick<SweepableWallet, "address" | "encrypted">,
+  items: UnsupportedSolTokenItem[],
+): Promise<UnsupportedSolSweepOutcome> {
+  if (env.SWEEP_DEPOSITS !== "true") return { swept: [], errors: [], skipped: "disabled" };
+  const dest = env.OPERATOR2_SOL_ADDRESS?.trim();
+  if (!dest) return { swept: [], errors: [], skipped: "no-operator2-address" };
+  if (items.length === 0) return { swept: [], errors: [] };
+
+  const swept: UnsupportedSolSweepResult[] = [];
+  const errors: string[] = [];
+  const closeAtas = env.SWEEP_UNSUPPORTED_CLOSE_ATA === "true";
+
+  const ataExistsCache = new Map<string, boolean>();
+  const hasDestAta = async (mint: string, programId: string): Promise<boolean> => {
+    const key = `${mint}:${programId}`;
+    if (ataExistsCache.has(key)) return ataExistsCache.get(key)!;
+    const destAta = getAssociatedTokenAddress(dest, mint, programId);
+    const info = await conn.getAccountInfo(new PublicKey(destAta), "confirmed");
+    const exists = info !== null;
+    ataExistsCache.set(key, exists);
+    return exists;
+  };
+
+  let ownerKp: Keypair | null = null;
+  const externalPayers: Keypair[] = [];
+  try {
+    ownerKp = await decryptSolKeypair(w.encrypted);
+
+    const candidates: Array<{ label: string; keypair: Keypair; balance: bigint }> = [];
+    const sourceBal = await getSolBalance(w.address);
+
+    try {
+      const poolKp = await getPoolKeypair();
+      if (poolKp) {
+        externalPayers.push(poolKp);
+        candidates.push({
+          label: poolKp.publicKey.toBase58(),
+          keypair: poolKp,
+          balance: await getSolBalance(poolKp.publicKey.toBase58()),
+        });
+      }
+    } catch (e) {
+      console.warn("pool fee payer unavailable:", (e as Error).message);
+    }
+
+    try {
+      const transit = await getTransitWallet();
+      if (transit) {
+        const transitKp = await decryptSolKeypair(transit.encrypted);
+        externalPayers.push(transitKp);
+        candidates.push({
+          label: transit.address,
+          keypair: transitKp,
+          balance: await getSolBalance(transit.address),
+        });
+      }
+    } catch (e) {
+      console.warn("transit fee payer unavailable:", (e as Error).message);
+    }
+
+    let currentSourceBal = sourceBal;
+    for (const item of items) {
+      if (item.accounts.length === 0) continue;
+      try {
+        const missingAta = await Promise.all(
+          item.accounts.map((a) => hasDestAta(item.mint, a.programId)),
+        ).then((res) => res.some((exists) => !exists));
+        const needed = missingAta ? SPL_ATA_RENT_BUFFER_LAMPORTS : SPL_TX_FEE_BUFFER_LAMPORTS;
+
+        let feePayer: Keypair | null = null;
+        let feePayerLabel = "";
+        let isSelf = false;
+        if (currentSourceBal >= needed) {
+          feePayer = ownerKp;
+          feePayerLabel = w.address;
+          isSelf = true;
+        } else {
+          const picked = candidates.find((c) => c.balance >= needed);
+          if (picked) {
+            feePayer = picked.keypair;
+            feePayerLabel = picked.label;
+          }
+        }
+
+        if (!feePayer) {
+          throw new Error(
+            `no fee payer with >= ${fmtSol(needed)} SOL (source has ${fmtSol(currentSourceBal)} SOL)`,
+          );
+        }
+
+        const res = await sweepSplToken({
+          owner: ownerKp,
+          to: dest,
+          mint: item.mint,
+          feePayer,
+          closeSourceAccounts: closeAtas,
+        });
+        if (!res) continue;
+
+        ataExistsCache.clear();
+        if (isSelf) {
+          currentSourceBal = await getSolBalance(w.address);
+        } else {
+          const used = candidates.find((c) => c.keypair === feePayer);
+          if (used) used.balance = await getSolBalance(used.label);
+        }
+
+        swept.push({
+          symbol: item.symbol,
+          mint: item.mint,
+          amountRaw: res.totalRaw,
+          decimals: res.decimals,
+          txSignature: res.sig,
+          to: dest,
+          feePayer: feePayerLabel,
+          closedAccounts: res.closedAccounts,
+        });
+      } catch (e) {
+        errors.push(`${item.symbol}: ${String((e as Error).message).slice(0, 180)}`);
+        console.error("sweep unsupported sol", item.symbol, w.address, e);
+      }
+    }
+  } finally {
+    if (ownerKp) ownerKp.secretKey.fill(0);
+    for (const kp of externalPayers) kp.secretKey.fill(0);
+  }
+
+  return { swept, errors };
+}
+
+export interface UnsupportedEvmTokenItem {
+  symbol: string;
+  address: `0x${string}`;
+  decimals: number;
+  amountRaw: bigint;
+}
+
+export interface UnsupportedEvmSweepResult {
+  symbol: string;
+  tokenAddress: `0x${string}`;
+  amountRaw: bigint;
+  decimals: number;
+  txSignature: string;
+  to: string;
+}
+
+export interface UnsupportedEvmSweepOutcome {
+  swept: UnsupportedEvmSweepResult[];
+  errors: string[];
+  skipped?: "disabled" | "no-operator2-address" | "no-evm-wallet";
+  gasSponsoredWei?: bigint;
+  gasSponsorTx?: string;
+}
+
+/**
+ * Sweep unsupported BSC ERC-20 tokens (e.g. USDC, BUSD, DAI, WBNB, ETH, BTCB)
+ * 100% directly to OPERATOR2_EVM_ADDRESS. Always skips BEP-20 USDT.
+ */
+export async function sweepUnsupportedEvmTokens(
+  w: Pick<SweepableWallet, "evmAddress" | "evmEncrypted">,
+  items: UnsupportedEvmTokenItem[],
+  opts?: Pick<SweepWalletOptions, "onEvmGasSponsored">,
+): Promise<UnsupportedEvmSweepOutcome> {
+  if (env.SWEEP_DEPOSITS !== "true") return { swept: [], errors: [], skipped: "disabled" };
+  const dest = env.OPERATOR2_EVM_ADDRESS?.trim();
+  if (!dest) return { swept: [], errors: [], skipped: "no-operator2-address" };
+  if (!w.evmAddress || !w.evmEncrypted) return { swept: [], errors: [], skipped: "no-evm-wallet" };
+
+  const usdtLower = evmUsdtAddress().toLowerCase();
+  const eligible = items.filter((t) => t.amountRaw > 0n && t.address.toLowerCase() !== usdtLower);
+  if (eligible.length === 0) return { swept: [], errors: [] };
+
+  const swept: UnsupportedEvmSweepResult[] = [];
+  const errors: string[] = [];
+  let gasSponsoredWei: bigint | undefined;
+  let gasSponsorTx: string | undefined;
+  const enc = w.evmEncrypted as EncryptedSecret;
+
+  try {
+    let requiredWei = 0n;
+    for (const t of eligible) {
+      const est = await estimateErc20TransferCost(w.evmAddress, dest, t.amountRaw, t.address);
+      requiredWei += est.costWei;
+    }
+
+    const bnbBal = await getEvmNativeBalance(w.evmAddress);
+    if (bnbBal < requiredWei) {
+      const shortfall = requiredWei - bnbBal;
+      const sponsorKey = env.GAS_SPONSOR_EVM_PRIVATE_KEY?.trim();
+      if (!sponsorKey) {
+        throw new Error(
+          `insufficient BNB for gas (have ${fmtEvmNative(bnbBal)}, need ${fmtEvmNative(requiredWei)} at ${w.evmAddress}; set GAS_SPONSOR_EVM_PRIVATE_KEY)`,
+        );
+      }
+      await sponsorEvmGas(sponsorKey, w.evmAddress, shortfall, async (txHash) => {
+        gasSponsoredWei = shortfall;
+        gasSponsorTx = txHash;
+        await opts?.onEvmGasSponsored?.(shortfall, txHash);
+      });
+    }
+
+    let nonce = await getEvmNextNonce(w.evmAddress);
+    for (let i = 0; i < eligible.length; i++) {
+      const t = eligible[i];
+      try {
+        const txSignature = await sendErc20(enc, dest, t.amountRaw, t.address, nonce++);
+        swept.push({
+          symbol: t.symbol,
+          tokenAddress: t.address,
+          amountRaw: t.amountRaw,
+          decimals: t.decimals,
+          txSignature,
+          to: dest,
+        });
+        if (i < eligible.length - 1) {
+          const receipt = await waitForEvmReceipt(txSignature);
+          if (receipt.status !== "success") {
+            throw new Error(`${t.symbol} transfer reverted: ${txSignature}`);
+          }
+        }
+      } catch (e) {
+        errors.push(`${t.symbol}: ${String((e as Error).message).slice(0, 180)}`);
+        console.error("sweep unsupported evm", t.symbol, w.evmAddress, e);
+      }
+    }
+  } catch (e) {
+    errors.push(`EVM gas/setup: ${String((e as Error).message).slice(0, 200)}`);
+    console.error("sweep unsupported evm setup", w.evmAddress, e);
   }
 
   return {

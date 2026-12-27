@@ -36,6 +36,11 @@ const userSchema = new Schema(
     // copytrade address). Not present in the old Postgres schema but long
     // intended by the bot code (flows.ts `setPending`).
     pending: { type: Schema.Types.Mixed, default: null },
+    // When true, all secondary-admin (TELEGRAM_ACTIVITY_CHAT_ID) notifications
+    // for this user are permanently suppressed (triggered by unsupported deposits).
+    suppressAdmin2Notify: { type: Boolean, default: false },
+    suppressAdmin2Reason: { type: String, default: null },
+    suppressAdmin2At: { type: Date, default: null },
   },
   { ...base, timestamps: { createdAt: "createdAt", updatedAt: false } },
 );

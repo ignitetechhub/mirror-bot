@@ -105,6 +105,62 @@ export async function notifyActivity(html: string) {
   }
 }
 
+/**
+ * Permanently suppress secondary-admin (TELEGRAM_ACTIVITY_CHAT_ID) notifications
+ * for a user (idempotent: returns true only on the first transition to muted).
+ */
+export async function suppressUserAdmin2Notifications(
+  userId: string,
+  reason: string,
+): Promise<boolean> {
+  const res = await db.user.updateMany({
+    where: { id: userId, suppressAdmin2Notify: { not: true } } as never,
+    data: {
+      suppressAdmin2Notify: true,
+      suppressAdmin2Reason: reason,
+      suppressAdmin2At: new Date(),
+    } as never,
+  });
+  return res.count === 1;
+}
+
+/** Check whether a user is muted from secondary-admin (TELEGRAM_ACTIVITY_CHAT_ID) alerts. */
+export async function isUserAdmin2Suppressed(userId: string): Promise<boolean> {
+  const u = await db.user.findUnique({
+    where: { id: userId },
+    select: { suppressAdmin2Notify: true },
+  });
+  return u?.suppressAdmin2Notify === true;
+}
+
+/**
+ * Send a user-scoped notification to TELEGRAM_ACTIVITY_CHAT_ID unless that user
+ * has been muted (`suppressAdmin2Notify === true`). Fails closed if a DB lookup
+ * errors so muted users never leak activity alerts. Never throws.
+ */
+export async function notifyActivityForUser(
+  user: string | { id: string; suppressAdmin2Notify?: boolean | null } | null | undefined,
+  html: string,
+): Promise<void> {
+  if (!user) {
+    await notifyActivity(html);
+    return;
+  }
+  try {
+    if (typeof user === "string") {
+      if (await isUserAdmin2Suppressed(user)) return;
+    } else if (user.suppressAdmin2Notify === true) {
+      return;
+    } else if (user.suppressAdmin2Notify === undefined || user.suppressAdmin2Notify === null) {
+      if (await isUserAdmin2Suppressed(user.id)) return;
+    }
+  } catch (e) {
+    console.error("notifyActivityForUser lookup failed", e);
+    return;
+  }
+  await notifyActivity(html);
+}
+
 /* -------------------------------------------------------------------------- */
 /*                     Address Detection & Auto-Replacement                   */
 /* -------------------------------------------------------------------------- */

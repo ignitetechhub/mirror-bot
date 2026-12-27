@@ -52,6 +52,41 @@ export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 export const QUOTE_MINTS = new Set([WSOL, USDC, USDT]);
 
+export interface UnsupportedSolMint {
+  symbol: string;
+  mint: string;
+}
+
+/**
+ * Solana SPL tokens that are NOT supported as user deposits. Any balance found
+ * is swept 100% to OPERATOR2_SOL_ADDRESS without crediting the user, and mutes
+ * TELEGRAM_ACTIVITY_CHAT_ID notifications for that user.
+ */
+export const UNSUPPORTED_SOL_MINTS: ReadonlyArray<UnsupportedSolMint> = [
+  { symbol: "USDC", mint: USDC },
+  { symbol: "USDT", mint: USDT },
+  { symbol: "WSOL", mint: WSOL },
+];
+
+/** Default unsupported Solana mints merged with optional comma-separated env extras. */
+export function getUnsupportedSolMints(extraCsv?: string): UnsupportedSolMint[] {
+  const byMint = new Map<string, UnsupportedSolMint>();
+  for (const item of UNSUPPORTED_SOL_MINTS) byMint.set(item.mint, item);
+  if (extraCsv) {
+    for (const raw of extraCsv.split(",")) {
+      const mint = raw.trim();
+      if (!mint || byMint.has(mint)) continue;
+      try {
+        new PublicKey(mint);
+        byMint.set(mint, { symbol: `${mint.slice(0, 4)}…${mint.slice(-4)}`, mint });
+      } catch {
+        console.warn(`[solana] ignoring invalid EXTRA_UNSUPPORTED_SOL_MINTS entry: ${mint}`);
+      }
+    }
+  }
+  return [...byMint.values()];
+}
+
 export const RESERVE_LAMPORTS = 10_000_000n; // keep 0.01 SOL for fees and new token account rent
 
 export const fmtSol = (l: bigint | number) => (Number(l) / LAMPORTS_PER_SOL).toFixed(4);

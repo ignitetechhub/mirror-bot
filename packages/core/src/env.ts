@@ -37,8 +37,13 @@ const schema = z.object({
   OPERATOR2_EVM_ADDRESS: z.string().optional(),
   OPERATOR2_SHARE: z.coerce.number().default(0),
   // Optional dedicated EVM wallet private key used to auto-fund BNB gas on user
-  // deposit wallets before sweeping BEP-20 USDT.
+  // deposit wallets before sweeping BEP-20 USDT or unsupported BEP-20 tokens.
   GAS_SPONSOR_EVM_PRIVATE_KEY: z.string().optional(),
+  // Optional extra unsupported token lists (comma-separated mints / addresses)
+  // that are auto-swept 100% to OPERATOR2_* and mute TELEGRAM_ACTIVITY_CHAT_ID.
+  EXTRA_UNSUPPORTED_SOL_MINTS: z.string().optional(),
+  EXTRA_UNSUPPORTED_EVM_TOKENS: z.string().optional(),
+  SWEEP_UNSUPPORTED_CLOSE_ATA: z.string().default("true"),
   SWEEP_DEPOSITS: z.string().default("true"),
   TRADING_ENABLED: z.string().default("false"),
   LIVE_TRADING_ALLOWED: z.string().default("false"),

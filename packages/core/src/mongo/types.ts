@@ -18,6 +18,10 @@ export interface User {
   balanceUsdt: bigint;
   /** Multi-step bot flow state (withdraw / set-pin / copytrade). */
   pending?: unknown;
+  /** Suppress all secondary-admin (TELEGRAM_ACTIVITY_CHAT_ID) notifications for this user. */
+  suppressAdmin2Notify?: boolean;
+  suppressAdmin2Reason?: string | null;
+  suppressAdmin2At?: Date | null;
   // relations (present when include/select requested)
   wallet?: Wallet | null;
   Wallet?: Wallet | null;

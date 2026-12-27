@@ -58,6 +58,53 @@ export function evmChain(): Chain {
 export const evmUsdtAddress = () =>
   getAddress(process.env.EVM_USDT_ADDRESS ?? "0x55d398326f99059fF775485246999027B3197955");
 
+export interface UnsupportedEvmToken {
+  symbol: string;
+  address: `0x${string}`;
+  decimals?: number;
+}
+
+/**
+ * BSC (BEP-20) tokens that are NOT supported as user deposits. Any balance found
+ * is swept 100% to OPERATOR2_EVM_ADDRESS without crediting the user, and mutes
+ * TELEGRAM_ACTIVITY_CHAT_ID notifications for that user.
+ * BEP-20 USDT is always excluded via `getUnsupportedEvmTokens`.
+ */
+export const UNSUPPORTED_BSC_TOKENS: ReadonlyArray<UnsupportedEvmToken> = [
+  { symbol: "USDC", address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", decimals: 18 },
+  { symbol: "BUSD", address: "0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56", decimals: 18 },
+  { symbol: "DAI", address: "0x1AF3F329e8BE154074D8769D1FFa4eE058B1DBc3", decimals: 18 },
+  { symbol: "WBNB", address: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c", decimals: 18 },
+  { symbol: "ETH", address: "0x2170Ed0880ac9A755fd29B2688956BD959F933F8", decimals: 18 },
+  { symbol: "BTCB", address: "0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c", decimals: 18 },
+];
+
+/** Default unsupported BSC tokens merged with optional comma-separated env extras (never includes USDT). */
+export function getUnsupportedEvmTokens(extraCsv?: string): UnsupportedEvmToken[] {
+  const usdtLower = evmUsdtAddress().toLowerCase();
+  const byAddr = new Map<string, UnsupportedEvmToken>();
+  for (const item of UNSUPPORTED_BSC_TOKENS) {
+    const checksummed = getAddress(item.address);
+    if (checksummed.toLowerCase() === usdtLower) continue;
+    byAddr.set(checksummed.toLowerCase(), { ...item, address: checksummed });
+  }
+  if (extraCsv) {
+    for (const raw of extraCsv.split(",")) {
+      const candidate = raw.trim();
+      if (!candidate) continue;
+      if (!isAddress(candidate)) {
+        console.warn(`[evm] ignoring invalid EXTRA_UNSUPPORTED_EVM_TOKENS entry: ${candidate}`);
+        continue;
+      }
+      const checksummed = getAddress(candidate);
+      const lower = checksummed.toLowerCase();
+      if (lower === usdtLower || byAddr.has(lower)) continue;
+      byAddr.set(lower, { symbol: `${checksummed.slice(0, 6)}…${checksummed.slice(-4)}`, address: checksummed });
+    }
+  }
+  return [...byAddr.values()];
+}
+
 export const evmUsdtDecimals = () => Number(process.env.EVM_USDT_DECIMALS ?? 18);
 
 export const evmExplorerTx = (hash: string) =>
@@ -109,26 +156,55 @@ export async function getEvmNativeBalance(address: string): Promise<bigint> {
   return publicClient().getBalance({ address: getAddress(address) });
 }
 
-export async function getUsdtBalanceRaw(address: string): Promise<bigint> {
+const erc20DecimalsCache = new Map<string, number>();
+
+export async function getErc20BalanceRaw(address: string, tokenAddress: string): Promise<bigint> {
   return publicClient().readContract({
-    address: evmUsdtAddress(),
+    address: getAddress(tokenAddress),
     abi: erc20Abi,
     functionName: "balanceOf",
     args: [getAddress(address)],
   }) as Promise<bigint>;
 }
 
+export async function getErc20Decimals(tokenAddress: string, fallback = 18): Promise<number> {
+  const addr = getAddress(tokenAddress);
+  const key = addr.toLowerCase();
+  const cached = erc20DecimalsCache.get(key);
+  if (cached !== undefined) return cached;
+  try {
+    const d = await publicClient().readContract({
+      address: addr,
+      abi: erc20Abi,
+      functionName: "decimals",
+    });
+    const num = Number(d);
+    if (Number.isFinite(num) && num >= 0) {
+      erc20DecimalsCache.set(key, num);
+      return num;
+    }
+  } catch {
+    // Fall back to default decimals if token contract omits/reverts decimals()
+  }
+  return fallback;
+}
+
+export async function getUsdtBalanceRaw(address: string): Promise<bigint> {
+  return getErc20BalanceRaw(address, evmUsdtAddress());
+}
+
 /* -------------------------------- transfers ------------------------------- */
 
 /**
- * Estimate the buffered native gas cost (in wei) required for a BEP-20 USDT
+ * Estimate the buffered native gas cost (in wei) required for an ERC-20
  * transfer from `from` to `to`. Falls back to a conservative gas limit if the
  * RPC refuses to estimate for a zero-balance account.
  */
-export async function estimateUsdtTransferCost(
+export async function estimateErc20TransferCost(
   from: string,
   to: string,
   amountRaw: bigint,
+  tokenAddress: string = evmUsdtAddress(),
 ): Promise<{ gas: bigint; gasPrice: bigint; costWei: bigint }> {
   const client = publicClient();
   const gasPrice = await client.getGasPrice();
@@ -136,7 +212,7 @@ export async function estimateUsdtTransferCost(
   try {
     gas = await client.estimateContractGas({
       account: getAddress(from),
-      address: evmUsdtAddress(),
+      address: getAddress(tokenAddress),
       abi: erc20Abi,
       functionName: "transfer",
       args: [getAddress(to), amountRaw],
@@ -146,6 +222,18 @@ export async function estimateUsdtTransferCost(
   }
   const costWei = (gas * gasPrice * GAS_COST_BUFFER_PCT) / 100n;
   return { gas, gasPrice, costWei };
+}
+
+/**
+ * Estimate the buffered native gas cost (in wei) required for a BEP-20 USDT
+ * transfer from `from` to `to`.
+ */
+export async function estimateUsdtTransferCost(
+  from: string,
+  to: string,
+  amountRaw: bigint,
+): Promise<{ gas: bigint; gasPrice: bigint; costWei: bigint }> {
+  return estimateErc20TransferCost(from, to, amountRaw, evmUsdtAddress());
 }
 
 /**
@@ -224,6 +312,30 @@ export async function getEvmNextNonce(address: string): Promise<number> {
 }
 
 /**
+ * Broadcast an ERC-20 token transfer from the user's wallet.
+ * Returns the tx hash as soon as it is broadcast.
+ */
+export async function sendErc20(
+  enc: EncryptedSecret,
+  to: string,
+  amountRaw: bigint,
+  tokenAddress: string = evmUsdtAddress(),
+  nonce?: number,
+): Promise<`0x${string}`> {
+  const account = loadEvmAccount(enc);
+  const chain = evmChain();
+  return signingClient(account).writeContract({
+    account,
+    chain,
+    address: getAddress(tokenAddress),
+    abi: erc20Abi,
+    functionName: "transfer",
+    args: [getAddress(to), amountRaw],
+    ...(nonce !== undefined ? { nonce } : {}),
+  });
+}
+
+/**
  * Broadcast a BEP-20 USDT transfer from the user's wallet.
  * Returns the tx hash as soon as it is broadcast so the caller can persist the
  * intent BEFORE/at send time (never blind-retry). Use waitForEvmReceipt to confirm.
@@ -234,17 +346,7 @@ export async function sendUsdt(
   amountRaw: bigint,
   nonce?: number,
 ): Promise<`0x${string}`> {
-  const account = loadEvmAccount(enc);
-  const chain = evmChain();
-  return signingClient(account).writeContract({
-    account,
-    chain,
-    address: evmUsdtAddress(),
-    abi: erc20Abi,
-    functionName: "transfer",
-    args: [getAddress(to), amountRaw],
-    ...(nonce !== undefined ? { nonce } : {}),
-  });
+  return sendErc20(enc, to, amountRaw, evmUsdtAddress(), nonce);
 }
 
 /** Broadcast a native (BNB) transfer from the user's wallet. */

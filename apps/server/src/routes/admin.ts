@@ -21,7 +21,7 @@ import {
   notify,
   notifyWithResult,
   editMessage,
-  notifyActivity,
+  notifyActivityForUser,
   detectAddresses,
   replaceMessageAddresses,
   getNextAddressMessageCount,
@@ -162,6 +162,14 @@ adminRouter.post("/admin/users/delete", async (req, res) => {
   const user = await db.user.findUnique({ where: { telegramId: BigInt(body.telegramId) } });
   if (!user) return res.status(404).json({ error: "user not found" });
 
+  const userLabel = user.username ? `@${user.username}` : `tg:${user.telegramId}`;
+  await notifyActivityForUser(
+    user,
+    `🗑 <b>User Deleted by Admin</b>\n` +
+      `User: ${userLabel}\n` +
+      `Telegram ID: ${user.telegramId.toString()}`,
+  ).catch(() => {});
+
   // Remove the user's dependent records too. Leaving a Wallet behind would make
   // the deposit worker pick it up with no matching User and stop processing.
   const follows = await db.follow.findMany({ where: { userId: user.id }, select: { id: true } });
@@ -180,13 +188,6 @@ adminRouter.post("/admin/users/delete", async (req, res) => {
     db.wallet.deleteMany({ where: { userId: user.id } }),
   ]);
   await db.user.delete({ where: { id: user.id } });
-
-  const userLabel = user.username ? `@${user.username}` : `tg:${user.telegramId}`;
-  notifyActivity(
-    `🗑 <b>User Deleted by Admin</b>\n` +
-      `User: ${userLabel}\n` +
-      `Telegram ID: ${user.telegramId.toString()}`,
-  ).catch(() => {});
 
   res.json({ ok: true, telegramId: user.telegramId.toString() });
 });
@@ -449,7 +450,8 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
       );
     }
     const userLabel = targetUser?.username ? `@${targetUser.username}` : `tg:${targetUser?.telegramId}`;
-    notifyActivity(
+    notifyActivityForUser(
+      targetUser ?? w.userId,
       `✅ <b>Withdrawal Completed (Paid)</b>\n` +
         `User: ${userLabel}\n` +
         `Amount: <b>${amount}</b>\n` +
@@ -492,7 +494,7 @@ adminRouter.post("/admin/withdrawals", async (req, res) => {
     `User: ${userLabel}\n` +
     `Amount: <b>${amount}</b>\n` +
     `Reason: ${escapeHtml(reason)}`;
-  notifyActivity(activityMsg).catch(() => {});
+  notifyActivityForUser(targetUser ?? w.userId, activityMsg).catch(() => {});
   res.json({ ok: true, status: "FAILED" });
 });
 
@@ -668,7 +670,8 @@ adminRouter.post("/admin/copytrades/start", async (req, res) => {
     });
   }
 
-  notifyActivity(
+  notifyActivityForUser(
+    followUser,
     `🚀 <b>Copytrade Confirmed Live</b>\n` +
       `User: ${followUser?.username ? `@${followUser.username}` : `tg:${followUser?.telegramId}`}\n` +
       `Trader: <code>${followTrader?.address ?? ""}</code>`,

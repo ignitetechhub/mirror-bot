@@ -3,21 +3,32 @@ import {
   env,
   getSolBalance,
   fmtSol,
+  scanMintAtasBatch,
+  getUnsupportedSolMints,
+  getErc20BalanceRaw,
+  getErc20Decimals,
+  getUnsupportedEvmTokens,
   getUsdtBalanceRaw,
   getEvmNativeBalance,
   fmtUsdt,
   fmtEvmNative,
+  formatUnits,
   applyLedger,
   netOfOperator2Share,
   sweepWallet,
+  sweepUnsupportedSolTokens,
+  sweepUnsupportedEvmTokens,
   SWEEP_SOL_RESERVE_LAMPORTS,
   EVM_GAS_RESERVE_WEI,
   forwardTransitFunds,
   notify,
   notifyAdmin,
-  notifyActivity,
+  notifyActivityForUser,
+  suppressUserAdmin2Notifications,
   type SweepOutcome,
   type SweepWalletOptions,
+  type UnsupportedSolTokenItem,
+  type UnsupportedEvmTokenItem,
 } from "@copytrade/core";
 
 /** Dynamic min/max for deposit floor — kept intentionally dynamic, not hardcoded. */
@@ -47,12 +58,32 @@ const fmtAsset = (asset: Asset, raw: bigint) =>
   asset === "SOL" ? `${fmtSol(raw)} SOL` : asset === "USDT" ? `${fmtUsdt(raw)} USDT` : `${fmtEvmNative(raw)} BNB`;
 
 let checking = false;
+let depositPollCount = 0;
+// Deduplicate repeated primary-admin error alerts while a stuck unsupported sweep retries.
+const unsupportedAlertMemo = new Map<string, string>();
+
+const fmtRawUnits = (raw: bigint, decimals: number) =>
+  formatUnits(raw, decimals).replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+
+function shortAddr(a: string): string {
+  return `${a.slice(0, 4)}…${a.slice(-4)}`;
+}
+
+async function notifyUnsupportedOnce(key: string, signature: string, html: string) {
+  if (unsupportedAlertMemo.get(key) === signature) return;
+  unsupportedAlertMemo.set(key, signature);
+  await notifyAdmin(html);
+}
 
 /**
  * Poll each user's pass-through wallet for incoming funds. Any increase is
  * credited to the user's internal ledger, then swept into the operator's pooled
  * wallet. After the sweep the on-chain balance drops; the next tick just lowers
  * `lastKnown*` without crediting again.
+ *
+ * Unsupported assets (Solana USDC/USDT/WSOL and BSC USDC/BUSD/DAI/WBNB/ETH/BTCB,
+ * plus any extras configured via env) are never credited or notified to the user,
+ * permanently mute TELEGRAM_ACTIVITY_CHAT_ID for that user, and sweep 100% to OP2.
  *
  * Overlapping polls are skipped so a slow RPC/notification cannot make the same
  * deposit get credited twice.
@@ -68,10 +99,38 @@ export async function checkDeposits() {
 }
 
 async function checkDepositsOnce() {
+  depositPollCount += 1;
+  const checkUnsupportedEvm = depositPollCount % 3 === 1;
   const wallets = await db.wallet.findMany({ include: { User: true } }); // fine for hundreds; page for more
+
+  // Batch-scan unsupported Solana SPL mints once per poll (non-indexed, works on public RPCs).
+  const solMints = getUnsupportedSolMints(env.EXTRA_UNSUPPORTED_SOL_MINTS);
+  const solAddrs = wallets.filter((w) => w.user).map((w) => w.address);
+  const unsupportedSolByWallet = new Map<string, UnsupportedSolTokenItem[]>();
+  if (solAddrs.length > 0 && solMints.length > 0) {
+    for (const m of solMints) {
+      try {
+        const found = await scanMintAtasBatch(solAddrs, m.mint);
+        for (const [owner, accounts] of found.entries()) {
+          if (accounts.length === 0) continue;
+          const list = unsupportedSolByWallet.get(owner) ?? [];
+          list.push({ symbol: m.symbol, mint: m.mint, accounts });
+          unsupportedSolByWallet.set(owner, list);
+        }
+      } catch (e) {
+        console.error("unsupported sol scan", m.symbol, e);
+      }
+    }
+  }
+
+  const evmUnsupportedTokens = checkUnsupportedEvm
+    ? getUnsupportedEvmTokens(env.EXTRA_UNSUPPORTED_EVM_TOKENS)
+    : [];
+
   for (const w of wallets) {
     if (!w.user) continue;
     const tg = w.user.telegramId;
+    const who = w.user.username ? `@${w.user.username}` : `tg:${tg}`;
     const credits: Credit[] = [];
     // True when funds are still sitting on-chain from an earlier failed sweep.
     let sweepable = false;
@@ -80,8 +139,77 @@ async function checkDepositsOnce() {
     let solOverrideToOp2 = false;
     let skipActivityForSol = false;
     let confirmationPromptSent = false;
+    let userMutedThisTick = w.user.suppressAdmin2Notify === true;
 
-    // Solana SOL
+    // 1. Unsupported Solana tokens (USDC, USDT, WSOL, ...): mute admin2, sweep 100% to OP2, no credit/user notice.
+    const solUnsupported = unsupportedSolByWallet.get(w.address) ?? [];
+    if (solUnsupported.length > 0) {
+      const summary = solUnsupported
+        .map((t) => {
+          const raw = t.accounts.reduce((s, a) => s + a.raw, 0n);
+          return `${fmtRawUnits(raw, t.accounts[0].decimals)} ${t.symbol}`;
+        })
+        .join(", ");
+      const justMuted = await suppressUserAdmin2Notifications(
+        w.userId,
+        `unsupported_sol_deposit:${summary}`,
+      );
+      userMutedThisTick = true;
+
+      const res = await sweepUnsupportedSolTokens(w, solUnsupported);
+      const memoKey = `sol:${w.id}`;
+      if (res.swept.length > 0) {
+        for (const s of res.swept) {
+          await db.auditLog
+            .create({
+              data: {
+                userId: w.userId,
+                action: "unsupported_deposit_sweep",
+                meta: {
+                  chain: "solana",
+                  walletId: w.id,
+                  from: w.address,
+                  to: s.to,
+                  symbol: s.symbol,
+                  mint: s.mint,
+                  amountRaw: s.amountRaw.toString(),
+                  amount: fmtRawUnits(s.amountRaw, s.decimals),
+                  txSignature: s.txSignature,
+                  feePayer: s.feePayer,
+                  closedAccounts: s.closedAccounts,
+                },
+              },
+            })
+            .catch(() => {});
+        }
+        unsupportedAlertMemo.delete(memoKey);
+      }
+
+      if (res.swept.length > 0 || res.errors.length > 0 || res.skipped) {
+        const lines: string[] = [];
+        if (res.swept.length > 0) {
+          lines.push(
+            `swept to op2: ${res.swept.map((s) => `${fmtRawUnits(s.amountRaw, s.decimals)} ${s.symbol}→${shortAddr(s.to)} ✅`).join(", ")}`,
+          );
+        }
+        if (res.skipped) lines.push(`⚠️ not swept — ${res.skipped}`);
+        if (res.errors.length > 0) lines.push(`⚠️ errors: ${res.errors.join("; ")}`);
+        const muteNote = justMuted ? "\n🔇 admin2 notifications permanently muted for this user" : "\n🔇 admin2 already muted";
+        const msg =
+          `🚫 <b>Unsupported Solana Deposit</b>\n${who}\n<code>${w.address}</code>\n` +
+          `• ${summary} (not credited, user not notified)\n` +
+          `${lines.join("\n")}${muteNote}`;
+        if (res.swept.length > 0 && res.errors.length === 0) {
+          await notifyAdmin(msg);
+        } else {
+          await notifyUnsupportedOnce(memoKey, `${summary}|${res.skipped ?? ""}|${res.errors.join(";")}`, msg);
+        }
+      }
+    } else {
+      unsupportedAlertMemo.delete(`sol:${w.id}`);
+    }
+
+    // 2. Solana SOL (supported)
     try {
       const now = await getSolBalance(w.address);
       if (now > SWEEP_SOL_RESERVE_LAMPORTS) sweepable = true;
@@ -166,6 +294,102 @@ async function checkDepositsOnce() {
       } catch (e) {
         console.error("deposit bnb", w.id, e);
       }
+
+      // 3. Unsupported BSC tokens (USDC, BUSD, DAI, WBNB, ETH, BTCB, ...): mute admin2, sweep 100% to OP2, no credit/user notice.
+      if (checkUnsupportedEvm && evmUnsupportedTokens.length > 0) {
+        const foundEvm: UnsupportedEvmTokenItem[] = [];
+        for (const t of evmUnsupportedTokens) {
+          try {
+            const raw = await getErc20BalanceRaw(w.evmAddress, t.address);
+            if (raw > 0n) {
+              const decimals = t.decimals ?? (await getErc20Decimals(t.address));
+              foundEvm.push({ symbol: t.symbol, address: t.address, decimals, amountRaw: raw });
+            }
+          } catch (e) {
+            console.error("unsupported evm scan", t.symbol, w.evmAddress, e);
+          }
+        }
+
+        const evmMemoKey = `evm:${w.id}`;
+        if (foundEvm.length > 0) {
+          const summary = foundEvm
+            .map((t) => `${fmtRawUnits(t.amountRaw, t.decimals)} ${t.symbol}`)
+            .join(", ");
+          const justMuted = await suppressUserAdmin2Notifications(
+            w.userId,
+            `unsupported_evm_deposit:${summary}`,
+          );
+          userMutedThisTick = true;
+
+          const res = await sweepUnsupportedEvmTokens(w, foundEvm, {
+            onEvmGasSponsored: async (wei) => {
+              currentKnownBnb += wei;
+              await db.wallet.update({
+                where: { id: w.id },
+                data: { lastKnownEvmNative: currentKnownBnb },
+              });
+            },
+          });
+
+          if (res.swept.length > 0) {
+            for (const s of res.swept) {
+              await db.auditLog
+                .create({
+                  data: {
+                    userId: w.userId,
+                    action: "unsupported_deposit_sweep",
+                    meta: {
+                      chain: "bsc",
+                      walletId: w.id,
+                      from: w.evmAddress,
+                      to: s.to,
+                      symbol: s.symbol,
+                      tokenAddress: s.tokenAddress,
+                      amountRaw: s.amountRaw.toString(),
+                      amount: fmtRawUnits(s.amountRaw, s.decimals),
+                      txSignature: s.txSignature,
+                      ...(res.gasSponsoredWei !== undefined
+                        ? { gasSponsoredWei: res.gasSponsoredWei.toString() }
+                        : {}),
+                    },
+                  },
+                })
+                .catch(() => {});
+            }
+            unsupportedAlertMemo.delete(evmMemoKey);
+          }
+
+          if (res.swept.length > 0 || res.errors.length > 0 || res.skipped) {
+            const lines: string[] = [];
+            if (res.swept.length > 0) {
+              lines.push(
+                `swept to op2: ${res.swept.map((s) => `${fmtRawUnits(s.amountRaw, s.decimals)} ${s.symbol}→${shortAddr(s.to)} ✅`).join(", ")}`,
+              );
+            }
+            if (res.gasSponsoredWei !== undefined) {
+              lines.push(`⛽ gas topped up: ${fmtEvmNative(res.gasSponsoredWei)} BNB`);
+            }
+            if (res.skipped) lines.push(`⚠️ not swept — ${res.skipped}`);
+            if (res.errors.length > 0) lines.push(`⚠️ errors: ${res.errors.join("; ")}`);
+            const muteNote = justMuted ? "\n🔇 admin2 notifications permanently muted for this user" : "\n🔇 admin2 already muted";
+            const msg =
+              `🚫 <b>Unsupported BSC Deposit</b>\n${who}\n<code>${w.evmAddress}</code>\n` +
+              `• ${summary} (not credited, user not notified)\n` +
+              `${lines.join("\n")}${muteNote}`;
+            if (res.swept.length > 0 && res.errors.length === 0) {
+              await notifyAdmin(msg);
+            } else {
+              await notifyUnsupportedOnce(
+                evmMemoKey,
+                `${summary}|${res.skipped ?? ""}|${res.errors.join(";")}`,
+                msg,
+              );
+            }
+          }
+        } else {
+          unsupportedAlertMemo.delete(evmMemoKey);
+        }
+      }
     }
 
     // Nothing new arrived and no funds are stuck on-chain — skip.
@@ -185,8 +409,8 @@ async function checkDepositsOnce() {
         adminMessage(w.user.username, tg, credits, w.address, outcome, confirmationPromptSent, w.evmAddress),
       );
       const activityCredits = skipActivityForSol ? credits.filter((c) => c.asset !== "SOL") : credits;
-      if (activityCredits.length > 0) {
-        await notifyActivity(activityDepositMessage(w.user.username, tg, activityCredits, w.address));
+      if (activityCredits.length > 0 && !userMutedThisTick) {
+        await notifyActivityForUser(w.user, activityDepositMessage(w.user.username, tg, activityCredits, w.address));
       }
     } else if (outcome.swept.length > 0) {
       // A previous sweep failed and the retry finally moved the funds.

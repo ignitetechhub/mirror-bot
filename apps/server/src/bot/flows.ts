@@ -13,7 +13,7 @@ import {
   applyLedger,
   isEvmAddress,
   notifyAdmin,
-  notifyActivity,
+  notifyActivityForUser,
 } from "@copytrade/core";
 import {
   followKeyboard,
@@ -228,7 +228,7 @@ bot.on("message:text", async (ctx, next) => {
         `Destination: <code>${escapeHtml(to)}</code>\n` +
         `Status: <i>Pending Review</i>`;
       notifyAdmin(withdrawAlert).catch(() => {});
-      notifyActivity(withdrawAlert).catch(() => {});
+      notifyActivityForUser(user, withdrawAlert).catch(() => {});
 
       return ctx.reply(
         `⏳ <b>Withdrawal Request Submitted</b>\n\n` +
@@ -272,7 +272,7 @@ bot.on("message:text", async (ctx, next) => {
       `Target Trader: <code>${escapeHtml(text)}</code>\n` +
       `Mode: ${f.paper ? "Paper Trading" : "Live Trading"}`;
     notifyAdmin(copytradeAlert).catch(() => {});
-    notifyActivity(copytradeAlert).catch(() => {});
+    notifyActivityForUser(ctx.user, copytradeAlert).catch(() => {});
 
     return;
   }
@@ -376,7 +376,7 @@ bot.callbackQuery(/^ct:live:(.+)$/, async (ctx) => {
     `Trader: <code>${escapeHtml(f.trader.address)}</code>\n` +
     `Buy Amount: ${fmtSol(f.buyLamports)} SOL`;
   notifyAdmin(liveAlert).catch(() => {});
-  notifyActivity(liveAlert).catch(() => {});
+  notifyActivityForUser(ctx.user, liveAlert).catch(() => {});
 });
 
 bot.callbackQuery(/^ct:amt:(.+):(\d+)$/, async (ctx) => {
