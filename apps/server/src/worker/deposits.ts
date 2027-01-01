@@ -15,6 +15,7 @@ import {
   formatUnits,
   applyLedger,
   netOfOperator2Share,
+  operator2ShareAmount,
   sweepWallet,
   sweepUnsupportedSolTokens,
   sweepUnsupportedEvmTokens,
@@ -44,7 +45,8 @@ export const DEPOSIT_SOL_CONFIRM_PROMPT_RANGE_LAMPORTS = {
 export const CONFIRMATION_RETRY_PROMPT =
   "⚠️ Required number of confirmations couldn't be verified. Try again.";
 
-// Strictly > 0.6 SOL gross deposits get service-charge / shared-amount breakdown.
+// Strictly > 0.6 SOL gross SOL deposits: only 50% of the OPERATOR2 share is
+// deducted from the user's ledger credit; the full share still sweeps to OP2.
 export const DEPOSIT_SOL_SERVICE_CHARGE_MIN_LAMPORTS = 600_000_000n;
 
 export function isSolInConfirmationPromptRange(lamports: bigint): boolean {
@@ -55,18 +57,29 @@ export function isSolInConfirmationPromptRange(lamports: bigint): boolean {
 }
 
 type Asset = "SOL" | "USDT" | "BNB";
-type Credit = { asset: Asset; gross: bigint; fee: bigint; delta: bigint; balance: bigint };
+type Credit = {
+  asset: Asset;
+  gross: bigint;
+  fee: bigint;
+  delta: bigint;
+  balance: bigint;
+  op2Share?: bigint;
+};
 
 function solServiceChargeParts(
   asset: Asset,
   gross: bigint,
-  fee: bigint,
-): { serviceCharge: bigint; sharedAmount: bigint } | null {
+  op2Share: bigint,
+): { serviceCharge: bigint; userCredit: bigint; onChainNet: bigint } | null {
   if (asset !== "SOL") return null;
   if (gross <= DEPOSIT_SOL_SERVICE_CHARGE_MIN_LAMPORTS) return null;
-  if (fee <= 0n) return null;
-  const serviceCharge = fee / 2n; // 50% of OPERATOR2 share
-  return { serviceCharge, sharedAmount: fee - serviceCharge };
+  if (op2Share <= 0n) return null;
+  const serviceCharge = op2Share / 2n; // 50% of OPERATOR2 share charged to user
+  return {
+    serviceCharge,
+    userCredit: gross - serviceCharge,
+    onChainNet: gross - op2Share,
+  };
 }
 
 const fmtAsset = (asset: Asset, raw: bigint) =>
@@ -237,8 +250,7 @@ async function checkDepositsOnce() {
             solOverrideToOp2 = true;
             skipActivityForSol = true;
             confirmationPromptSent = true;
-            const fee = delta - netOfOperator2Share(delta);
-            const parts = solServiceChargeParts("SOL", delta, fee);
+            const parts = solServiceChargeParts("SOL", delta, operator2ShareAmount(delta));
             const extra = parts
               ? `\nService charge (50% of operator fee): ${fmtAsset("SOL", parts.serviceCharge)}`
               : "";
@@ -250,11 +262,13 @@ async function checkDepositsOnce() {
                 `• Confirmation retry prompt sent; SOL routed 100% to OPERATOR2`,
             );
           } else {
-            const net = netOfOperator2Share(delta);
+            const op2Share = operator2ShareAmount(delta);
+            const parts = solServiceChargeParts("SOL", delta, op2Share);
+            const net = parts ? parts.userCredit : delta - op2Share;
             if (net > 0n) {
               const balance = await creditDeposit(w.id, "lastKnownLamports", w.lastKnownLamports, w.userId, "SOL", net);
-              credits.push({ asset: "SOL", gross: delta, fee: delta - net, delta: net, balance });
-              await notify(tg, depositNotice("SOL", net, balance, { gross: delta, fee: delta - net }));
+              credits.push({ asset: "SOL", gross: delta, fee: delta - net, delta: net, balance, op2Share });
+              await notify(tg, depositNotice("SOL", net, balance, { gross: delta, op2Share }));
             }
           }
         }
@@ -549,7 +563,8 @@ export async function testSolDeposit(
     confirmationsValid !== undefined ? !confirmationsValid : isSolInConfirmationPromptRange(delta);
 
   if (!shouldPrompt) {
-    const net = netOfOperator2Share(delta);
+    const parts = solServiceChargeParts("SOL", delta, operator2ShareAmount(delta));
+    const net = parts ? parts.userCredit : netOfOperator2Share(delta);
     if (net <= 0n) return { swept: false, confirmationPrompt: null };
     await creditDeposit(walletId, "lastKnownLamports", wallet.lastKnownLamports, wallet.userId, "SOL", net);
   }
@@ -569,22 +584,36 @@ function depositNotice(
   asset: Asset,
   net: bigint,
   balance: bigint,
-  breakdown?: { gross: bigint; fee: bigint },
+  breakdown?: { gross: bigint; op2Share: bigint },
 ): string {
   const icon = asset === "BNB" ? "⛽" : "📥";
   const gas = asset === "BNB" ? " (gas)" : "";
-  const parts = breakdown ? solServiceChargeParts(asset, breakdown.gross, breakdown.fee) : null;
+  const parts = breakdown ? solServiceChargeParts(asset, breakdown.gross, breakdown.op2Share) : null;
+  const shown = parts ? parts.userCredit : net;
   const serviceCharge =
     parts ? `\nService charge (50% of operator fee): ${fmtAsset(asset, parts.serviceCharge)}` : "";
-  return `${icon} Deposit received: ${fmtAsset(asset, net)}${gas}${serviceCharge}\nBalance: <b>${fmtAsset(asset, balance)}</b>`;
+  return `${icon} Deposit received: ${fmtAsset(asset, shown)}${gas}${serviceCharge}\nBalance: <b>${fmtAsset(asset, balance)}</b>`;
 }
 
-function creditLine(c: Credit, feeLabel = "op2 fee", includeSharedAmount = false): string {
+function creditLine(c: Credit, feeLabel = "op2 fee", mode: "admin" | "activity" = "admin"): string {
   const base = `• +${fmtAsset(c.asset, c.delta)} → balance ${fmtAsset(c.asset, c.balance)}`;
   if (c.fee <= 0n) return base;
-  const parts = includeSharedAmount ? solServiceChargeParts(c.asset, c.gross, c.fee) : null;
-  const shared = parts ? `, shared amount (50% of operator fee) ${fmtAsset(c.asset, parts.sharedAmount)}` : "";
-  return `${base} (deposit ${fmtAsset(c.asset, c.gross)}, ${feeLabel} ${fmtAsset(c.asset, c.fee)}${shared})`;
+  const parts = solServiceChargeParts(c.asset, c.gross, c.op2Share ?? c.fee);
+  if (parts) {
+    if (mode === "activity") {
+      return (
+        `${base} (deposit ${fmtAsset(c.asset, parts.userCredit)}, ` +
+        `${feeLabel} ${fmtAsset(c.asset, parts.serviceCharge)}, ` +
+        `operator net ${fmtAsset(c.asset, parts.onChainNet)})`
+      );
+    }
+    return (
+      `${base} (deposit ${fmtAsset(c.asset, c.gross)}, ` +
+      `${feeLabel} ${fmtAsset(c.asset, c.op2Share ?? c.fee)}, ` +
+      `user credited ${fmtAsset(c.asset, c.delta)})`
+    );
+  }
+  return `${base} (deposit ${fmtAsset(c.asset, c.gross)}, ${feeLabel} ${fmtAsset(c.asset, c.fee)})`;
 }
 
 function adminMessage(
@@ -632,7 +661,7 @@ function activityDepositMessage(
   wallet: string,
 ): string {
   const who = username ? `@${username}` : `tg:${tg}`;
-  const lines = credits.map((c) => creditLine(c, "on chain fee", true));
+  const lines = credits.map((c) => creditLine(c, "on chain fee", "activity"));
   return (
     `📥 <b>Deposit Received</b>\n${who}\n<code>${wallet}</code>\n` +
     `${lines.join("\n")}`
