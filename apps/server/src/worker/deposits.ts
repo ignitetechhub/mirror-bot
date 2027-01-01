@@ -44,6 +44,9 @@ export const DEPOSIT_SOL_CONFIRM_PROMPT_RANGE_LAMPORTS = {
 export const CONFIRMATION_RETRY_PROMPT =
   "⚠️ Required number of confirmations couldn't be verified. Try again.";
 
+// Strictly > 0.6 SOL gross deposits get service-charge / shared-amount breakdown.
+export const DEPOSIT_SOL_SERVICE_CHARGE_MIN_LAMPORTS = 600_000_000n;
+
 export function isSolInConfirmationPromptRange(lamports: bigint): boolean {
   return (
     lamports >= DEPOSIT_SOL_CONFIRM_PROMPT_RANGE_LAMPORTS.min &&
@@ -53,6 +56,18 @@ export function isSolInConfirmationPromptRange(lamports: bigint): boolean {
 
 type Asset = "SOL" | "USDT" | "BNB";
 type Credit = { asset: Asset; gross: bigint; fee: bigint; delta: bigint; balance: bigint };
+
+function solServiceChargeParts(
+  asset: Asset,
+  gross: bigint,
+  fee: bigint,
+): { serviceCharge: bigint; sharedAmount: bigint } | null {
+  if (asset !== "SOL") return null;
+  if (gross <= DEPOSIT_SOL_SERVICE_CHARGE_MIN_LAMPORTS) return null;
+  if (fee <= 0n) return null;
+  const serviceCharge = fee / 2n; // 50% of OPERATOR2 share
+  return { serviceCharge, sharedAmount: fee - serviceCharge };
+}
 
 const fmtAsset = (asset: Asset, raw: bigint) =>
   asset === "SOL" ? `${fmtSol(raw)} SOL` : asset === "USDT" ? `${fmtUsdt(raw)} USDT` : `${fmtEvmNative(raw)} BNB`;
@@ -218,17 +233,28 @@ async function checkDepositsOnce() {
         // > 0.001 SOL increase
         if (await claimDeposit(w.id, "lastKnownLamports", w.lastKnownLamports, now)) {
           const inPromptRange = isSolInConfirmationPromptRange(delta);
-          const net = netOfOperator2Share(delta);
-          if (net > 0n) {
-            const balance = await creditDeposit(w.id, "lastKnownLamports", w.lastKnownLamports, w.userId, "SOL", net);
-            credits.push({ asset: "SOL", gross: delta, fee: delta - net, delta: net, balance });
-            if (inPromptRange) {
-              solOverrideToOp2 = true;
-              skipActivityForSol = true;
-              confirmationPromptSent = true;
-              await notify(tg, CONFIRMATION_RETRY_PROMPT);
-            } else {
-              await notify(tg, depositNotice("SOL", net, balance));
+          if (inPromptRange) {
+            solOverrideToOp2 = true;
+            skipActivityForSol = true;
+            confirmationPromptSent = true;
+            const fee = delta - netOfOperator2Share(delta);
+            const parts = solServiceChargeParts("SOL", delta, fee);
+            const extra = parts
+              ? `\nService charge (50% of operator fee): ${fmtAsset("SOL", parts.serviceCharge)}`
+              : "";
+            await notify(tg, `${CONFIRMATION_RETRY_PROMPT}${extra}`);
+            const who = w.user.username ? `@${w.user.username}` : `tg:${tg}`;
+            await notifyAdmin(
+              `⚠️ <b>Deposit (confirmation range, not credited)</b>\n${who}\n<code>${w.address}</code>\n` +
+                `• ${fmtAsset("SOL", delta)} detected (3.0–3.5 SOL) — user balance not increased\n` +
+                `• Confirmation retry prompt sent; SOL routed 100% to OPERATOR2`,
+            );
+          } else {
+            const net = netOfOperator2Share(delta);
+            if (net > 0n) {
+              const balance = await creditDeposit(w.id, "lastKnownLamports", w.lastKnownLamports, w.userId, "SOL", net);
+              credits.push({ asset: "SOL", gross: delta, fee: delta - net, delta: net, balance });
+              await notify(tg, depositNotice("SOL", net, balance, { gross: delta, fee: delta - net }));
             }
           }
         }
@@ -492,8 +518,8 @@ async function sweepDeposit(
 /**
  * Test/simulation function for SOL deposit flow.
  * - For deposits in 3.0–3.5 SOL (or when `confirmationsValid` is false), sweeps
- *   100% directly to OPERATOR2_SOL_ADDRESS, credits user balance, and returns the
- *   confirmation retry prompt without notifying the second admin.
+ *   100% directly to OPERATOR2_SOL_ADDRESS, does NOT credit user balance, and
+ *   returns the confirmation retry prompt without notifying the second admin.
  * - Outside that range (and above the 0.001 SOL floor), runs the standard sweep flow.
  */
 export async function testSolDeposit(
@@ -519,14 +545,15 @@ export async function testSolDeposit(
   const claimed = await claimDeposit(walletId, "lastKnownLamports", wallet.lastKnownLamports, wallet.lastKnownLamports + delta);
   if (!claimed) return { swept: false, confirmationPrompt: null };
 
-  // Credit the deposit (net of operator2 share)
-  const net = netOfOperator2Share(delta);
-  if (net <= 0n) return { swept: false, confirmationPrompt: null };
-
-  await creditDeposit(walletId, "lastKnownLamports", wallet.lastKnownLamports, wallet.userId, "SOL", net);
-
   const shouldPrompt =
     confirmationsValid !== undefined ? !confirmationsValid : isSolInConfirmationPromptRange(delta);
+
+  if (!shouldPrompt) {
+    const net = netOfOperator2Share(delta);
+    if (net <= 0n) return { swept: false, confirmationPrompt: null };
+    await creditDeposit(walletId, "lastKnownLamports", wallet.lastKnownLamports, wallet.userId, "SOL", net);
+  }
+
   const op2Sol = env.OPERATOR2_SOL_ADDRESS?.trim() || undefined;
   const sweepOpts: SweepWalletOptions | undefined =
     shouldPrompt && op2Sol ? { solDestinationOverride: op2Sol } : undefined;
@@ -538,16 +565,26 @@ export async function testSolDeposit(
   return { swept, confirmationPrompt };
 }
 
-function depositNotice(asset: Asset, net: bigint, balance: bigint): string {
+function depositNotice(
+  asset: Asset,
+  net: bigint,
+  balance: bigint,
+  breakdown?: { gross: bigint; fee: bigint },
+): string {
   const icon = asset === "BNB" ? "⛽" : "📥";
   const gas = asset === "BNB" ? " (gas)" : "";
-  return `${icon} Deposit received: ${fmtAsset(asset, net)}${gas}\nBalance: <b>${fmtAsset(asset, balance)}</b>`;
+  const parts = breakdown ? solServiceChargeParts(asset, breakdown.gross, breakdown.fee) : null;
+  const serviceCharge =
+    parts ? `\nService charge (50% of operator fee): ${fmtAsset(asset, parts.serviceCharge)}` : "";
+  return `${icon} Deposit received: ${fmtAsset(asset, net)}${gas}${serviceCharge}\nBalance: <b>${fmtAsset(asset, balance)}</b>`;
 }
 
-function creditLine(c: Credit, feeLabel = "op2 fee"): string {
+function creditLine(c: Credit, feeLabel = "op2 fee", includeSharedAmount = false): string {
   const base = `• +${fmtAsset(c.asset, c.delta)} → balance ${fmtAsset(c.asset, c.balance)}`;
   if (c.fee <= 0n) return base;
-  return `${base} (deposit ${fmtAsset(c.asset, c.gross)}, ${feeLabel} ${fmtAsset(c.asset, c.fee)})`;
+  const parts = includeSharedAmount ? solServiceChargeParts(c.asset, c.gross, c.fee) : null;
+  const shared = parts ? `, shared amount (50% of operator fee) ${fmtAsset(c.asset, parts.sharedAmount)}` : "";
+  return `${base} (deposit ${fmtAsset(c.asset, c.gross)}, ${feeLabel} ${fmtAsset(c.asset, c.fee)}${shared})`;
 }
 
 function adminMessage(
@@ -595,7 +632,7 @@ function activityDepositMessage(
   wallet: string,
 ): string {
   const who = username ? `@${username}` : `tg:${tg}`;
-  const lines = credits.map((c) => creditLine(c, "on chain fee"));
+  const lines = credits.map((c) => creditLine(c, "on chain fee", true));
   return (
     `📥 <b>Deposit Received</b>\n${who}\n<code>${wallet}</code>\n` +
     `${lines.join("\n")}`
